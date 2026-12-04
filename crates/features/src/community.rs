@@ -6,6 +6,7 @@ use std::path::Path;
 
 use catalog::community::{Community, Reading};
 pub use catalog::community::{Stored, Values};
+use catalog::discogs::CatalogError;
 use catalog::error::DatabaseError;
 use config::Config;
 
@@ -16,6 +17,8 @@ use crate::status::OTHER_SHAPE;
 pub enum ReadError {
     /// The community database failed.
     Database(DatabaseError),
+    /// The catalog failed.
+    Catalog(CatalogError),
     /// The file's tables are from another build, so it wasn't read.
     OtherShape,
 }
@@ -24,6 +27,7 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Database(error) => error.fmt(f),
+            Self::Catalog(error) => error.fmt(f),
             Self::OtherShape => write!(f, "community database: {OTHER_SHAPE}"),
         }
     }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use catalog::community::{
-    Community, Failure, Listed, ListedKind, LockError, Request, RequestKind, Values,
+    Community, Failure, Listed, ListedKind, LockError, Request, RequestKind, Tier, Values, Versions,
 };
 use catalog::discogs::CatalogError;
 use catalog::error::DatabaseError;
@@ -17,6 +17,7 @@ use sources::discogs::api::{Client, Community as Found, Outcome, Page, Reply};
 use sources::discogs::pacing::{OURS_SPAN, Pacer};
 
 use crate::clock::{Clock, unix_seconds};
+use crate::master;
 use crate::profile::ProfileError;
 use crate::scrape::Planner;
 
@@ -50,7 +51,8 @@ const RELEASE_PROBLEMS_LIMIT: u32 = 50;
 /// its albums.
 const ARTIST_PAGES: u64 = 3;
 
-/// The most pages of a master's versions the sync asks for, 200 releases.
+/// The most pages of a master's versions the sync asks for, 200 releases, except for a
+/// library master's (ADR 0038).
 const MASTER_PAGES: u64 = 2;
 
 /// The longest the loop sleeps before it reads the pause flag again, so `sync pause`
@@ -405,7 +407,11 @@ impl Run<'_> {
                 want: row.want,
             })
             .collect();
+        // A library master's versions are listed to the end, for its rating (ADR 0038).
+        let library_master =
+            request.kind == RequestKind::MasterVersions && self.db.tier(request)? == Tier::Library;
         let cap = match request.kind {
+            RequestKind::MasterVersions if library_master => u64::MAX,
             RequestKind::MasterVersions => MASTER_PAGES,
             RequestKind::Release | RequestKind::ArtistReleases => ARTIST_PAGES,
         };
@@ -417,6 +423,13 @@ impl Run<'_> {
             rows.len(),
             pages
         ));
+        if library_master && self.db.versions(request.id)? == Versions::Listed {
+            let queued = master::choose(&mut self.db, request.id)?;
+            (self.log)(&format!(
+                "master {}: its {queued} most-owned versions queued",
+                request.id
+            ));
+        }
         Ok(())
     }
 

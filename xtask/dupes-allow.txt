@@ -122,3 +122,7 @@ no_catalog
 threads
 removed
 words
+# Discogs's `master_id`, the name the community values reply gives a release's master
+# (docs/api.md), and the releases dump's element of that name (sources::discogs::release):
+# the source's spelling, kept on the way in.
+master_id

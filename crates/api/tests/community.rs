@@ -1,17 +1,23 @@
 //! `POST /v1/community` over real `TcpStream`s on `127.0.0.1`, against a community database
-//! written through the store: each release id's values, or why it has none, as docs/api.md
-//! writes them.
+//! written through the store: each release id's values, or why it has none, and its master's
+//! rating, as docs/api.md writes them.
 
 #[path = "support/client.rs"]
 mod client;
+#[path = "../../features/tests/support/clock.rs"]
+mod clock;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
+use std::fs;
+use std::io::Write as _;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use client::{Reply, post, send};
-use features::status::{Community, Request, Tier, Values};
+use clock::FakeClock;
+use features::import;
+use features::status::{Community, Listed, ListedKind, Request, RequestKind, Tier, Values};
 use serde_json::{Value, json};
 
 const VALUES: Values = Values {
@@ -76,20 +82,113 @@ fn answers_each_release_with_its_values_or_why_it_has_none() {
     }
     let values = json!({"rating_average": 4.25, "rating_count": 87, "have": 1203,
                         "want": 340, "num_for_sale": 12, "lowest_price": null});
-    // A repeated id is answered once, where it first came.
+    // A repeated id is answered once, where it first came. With no catalog no release has
+    // a master.
     let body = ok(addr, &json!({"release_ids": [1, 2, 3, 4, 5, 6, 1]}));
     assert_eq!(
         body,
         json!({"ok": true, "releases": [
-            {"release_id": 1, "status": "fetched", "checked_at": 1_794_060_000, "values": values},
-            {"release_id": 2, "status": "gone", "checked_at": 1_794_060_100, "values": null},
-            {"release_id": 3, "status": "failed", "checked_at": 1_794_070_009, "values": values},
-            {"release_id": 4, "status": "failed", "checked_at": 1_794_080_009, "values": null},
-            {"release_id": 5, "status": "queued", "checked_at": null, "values": null},
-            {"release_id": 6, "status": "not_queued", "checked_at": null, "values": null},
+            {"release_id": 1, "status": "fetched", "checked_at": 1_794_060_000, "values": values,
+             "master": null},
+            {"release_id": 2, "status": "gone", "checked_at": 1_794_060_100, "values": null,
+             "master": null},
+            {"release_id": 3, "status": "failed", "checked_at": 1_794_070_009, "values": values,
+             "master": null},
+            {"release_id": 4, "status": "failed", "checked_at": 1_794_080_009, "values": null,
+             "master": null},
+            {"release_id": 5, "status": "queued", "checked_at": null, "values": null,
+             "master": null},
+            {"release_id": 6, "status": "not_queued", "checked_at": null, "values": null,
+             "master": null},
         ]})
     );
     assert_eq!(ok(addr, &json!({"release_ids": []}))["releases"], json!([]));
+}
+
+/// A server for `test` with the sources crate's fixture set imported, and its data
+/// directory. Master 100 has releases 1001 and 1002; 1003 has no master.
+fn server_with_catalog(test: &str) -> (SocketAddr, PathBuf) {
+    let dir = support::fresh_dir("community", test);
+    let (path, data_dir) = support::write_config(&dir);
+    let dumps = dir.join("discogs");
+    fs::create_dir_all(&dumps).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sources/tests/fixtures/dumps");
+    for entry in fs::read_dir(fixtures).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), dumps.join(entry.file_name())).unwrap();
+    }
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(format!("[dumps]\ndir = \"{}\"\n", dumps.display()).as_bytes())
+        .unwrap();
+    let config = config::load(&path).unwrap();
+    import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
+    (client::serve(config, api::LIMITS), data_dir)
+}
+
+/// A release's values with `rating_count` votes averaging `rating_average`.
+const fn rated(rating_average: f64, rating_count: u64) -> Values {
+    Values {
+        rating_average,
+        rating_count,
+        ..VALUES
+    }
+}
+
+#[test]
+fn a_release_s_master_rating_is_its_own_until_the_versions_are_listed_then_their_mean() {
+    let (addr, data_dir) = server_with_catalog("master");
+    let mut db = Community::open(&data_dir).unwrap();
+    db.queue_releases(&[1001, 1002, 1003], Tier::Library)
+        .unwrap();
+    let master = |body: &Value, row: usize| body["releases"][row]["master"].clone();
+    // Nothing fetched yet; 1003 has no master and 4242 isn't in the catalog.
+    let body = ok(addr, &json!({"release_ids": [1001, 1003, 4242]}));
+    let nothing = json!({"master_id": 100, "rating_average": null, "rating_count": null,
+                         "versions_rated": 0, "versions_chosen": null});
+    assert_eq!(master(&body, 0), nothing);
+    assert_eq!(master(&body, 1), Value::Null);
+    assert_eq!(master(&body, 2), Value::Null);
+    // Before the versions are listed, each release's own values; no votes count as none.
+    db.record(1001, VALUES, "{}", 1_794_060_000).unwrap();
+    db.record(1002, rated(0.0, 0), "{}", 1_794_060_000).unwrap();
+    let body = ok(addr, &json!({"release_ids": [1001, 1002]}));
+    assert_eq!(
+        master(&body, 0),
+        json!({"master_id": 100, "rating_average": 4.25, "rating_count": 87,
+               "versions_rated": 1, "versions_chosen": null})
+    );
+    assert_eq!(master(&body, 1), nothing);
+    // Listed, the vote-weighted mean of the versions with votes, for each release of it.
+    let versions = Request {
+        kind: RequestKind::MasterVersions,
+        id: 100,
+        page: 1,
+    };
+    let rows = [1001, 1002, 1004].map(|id| Listed {
+        kind: ListedKind::Release,
+        id,
+        have: 10,
+        want: 0,
+    });
+    db.queue(&[(versions, 0.0)], Tier::Library).unwrap();
+    db.record_list(
+        versions,
+        &rows,
+        r#"{"pagination": {"pages": 1}, "versions": []}"#,
+        None,
+        1_794_060_000,
+    )
+    .unwrap();
+    db.queue_releases(&[1004], Tier::Library).unwrap();
+    db.record(1004, rated(3.0, 13), "{}", 1_794_060_000)
+        .unwrap();
+    let body = ok(addr, &json!({"release_ids": [1001, 1002]}));
+    let mean = json!({"master_id": 100, "rating_average": 4.0875, "rating_count": 100,
+                      "versions_rated": 2, "versions_chosen": 3});
+    assert_eq!((master(&body, 0), master(&body, 1)), (mean.clone(), mean));
 }
 
 #[test]

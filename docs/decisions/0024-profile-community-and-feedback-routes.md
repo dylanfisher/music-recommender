@@ -5,7 +5,8 @@
   profile alone, read only with the token); amended by
   [0025](0025-kept-profile-and-library-matching.md) (the profile is kept in `data_dir`) and
   [0028](0028-recommendations-route.md) (the lists leave out the marks, read as each page
-  is).
+  is) and [0038](0038-a-master-s-rating.md) (each community values row has its release's
+  master's rating).
 
 ## Context
 

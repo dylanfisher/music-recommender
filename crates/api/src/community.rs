@@ -1,10 +1,12 @@
 //! `POST /v1/community` (docs/api.md, Community values): the values the sync stored for a
-//! list of release ids, for the player's library columns, and why an id has none.
+//! list of release ids, for the player's library columns, and why an id has none, with each
+//! release's master's rating.
 
 use std::collections::HashSet;
 
 use config::Config;
 use features::community::{self, Stored, Values};
+use features::master::{self, Rating};
 use serde_json::{Map, Value, json};
 
 use crate::body::{BODY, bad, integer, internal, only, required};
@@ -32,14 +34,32 @@ pub(crate) fn answer(body: &Map<String, Value>, config: &Config) -> Result<Reply
         }
     }
     let stored = community::stored(config, &ids).map_err(internal)?;
+    let masters = master::ratings(config, &ids, &stored).map_err(internal)?;
     let releases: Vec<Value> = ids
         .iter()
         .zip(stored)
-        .map(|(&id, stored)| release(id, stored))
+        .zip(masters)
+        .map(|((&id, stored), rating)| {
+            let mut row = release(id, stored);
+            row["master"] = rating.map_or(Value::Null, master_value);
+            row
+        })
         .collect();
     let mut reply = Map::new();
     reply.insert("releases".to_string(), Value::Array(releases));
     Ok(Reply::ok(reply))
+}
+
+/// A release's master's rating in the contract's shape (ADR 0038).
+fn master_value(rating: Rating) -> Value {
+    let (average, count) = rating.rating.unzip();
+    json!({
+        "master_id": rating.master_id,
+        "rating_average": average,
+        "rating_count": count,
+        "versions_rated": rating.versions_rated,
+        "versions_chosen": rating.versions_chosen,
+    })
 }
 
 /// One release in the contract's shape, which `/v1/recommendations` sends for each album's

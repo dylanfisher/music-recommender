@@ -6,8 +6,10 @@
   library) and [0006](0006-community-sync-shapes.md) (the schema: `request` replaces
   `queue`, and `listed` holds list rows); amended by
   [0032](0032-community-in-the-score.md) (the stored score a priority starts from is weighed
-  by the community values) and [0037](0037-an-artist-s-discography.md) (a discographies'
-  tier between the library and the asked lists)
+  by the community values), [0037](0037-an-artist-s-discography.md) (a discographies'
+  tier between the library and the asked lists) and
+  [0038](0038-a-master-s-rating.md) (a library master's versions are listed past the cap of
+  2 pages, in the library tier)
 
 ## Context
 

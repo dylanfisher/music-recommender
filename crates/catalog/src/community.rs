@@ -233,7 +233,8 @@ impl fmt::Display for Request {
 /// the highest priority goes first, then the first queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
-    /// A release the owner has, from the profile.
+    /// A release the owner has, from the profile; its master's versions, every page, and
+    /// the most owned of them (ADR 0038).
     Library = 0,
     /// A representative of an artist's discography the owner asked for, one of the last few
     /// asked (ADR 0037); its priority is when the discography was last asked for.
@@ -279,6 +280,18 @@ impl Tier {
             .and_then(|index| Self::ALL.get(index).copied())
             .ok_or(rusqlite::Error::IntegralValueOutOfRange(0, value))
     }
+}
+
+/// How far the sync has listed a master's versions, as `Community::versions` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Versions {
+    /// No page is queued, or a page queued isn't fetched yet, failed or was answered 404.
+    Unlisted,
+    /// Every page up to the list's last is listed.
+    Listed,
+    /// Every page queued is listed, but the list goes on: the sweep stops at its cap (ADR
+    /// 0030). Holds the next page.
+    Stopped(u64),
 }
 
 /// What a row of a list reply is.
@@ -379,11 +392,13 @@ pub struct Counts {
 /// Counts and state for the status: `sync status` and the status page.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// The library's releases.
+    /// The library tier's releases: the profile's and the most-owned versions of their
+    /// masters (ADR 0038).
     pub library: Counts,
     /// Every other release: the asked lists', the candidates'.
     pub candidates: Counts,
-    /// The popularity sweep's list requests, every page counted.
+    /// The list requests, the popularity sweep's and the library masters' versions, every
+    /// page counted.
     pub lists: Counts,
     /// The pause flag.
     pub paused: bool,
@@ -1003,6 +1018,134 @@ impl Community {
             [master_id],
         )
         .map_err(|error| failure(&self.path, error))
+    }
+
+    /// The first `count` releases a master's versions list as the most owned, the most owned
+    /// first and the lower id first among equals; fewer when fewer were listed.
+    ///
+    /// # Errors
+    ///
+    /// When the read fails.
+    pub fn most_owned_versions(
+        &self,
+        master_id: u64,
+        count: u32,
+    ) -> Result<Vec<u64>, DatabaseError> {
+        let fail = |error| failure(&self.path, error);
+        self.connection
+            .prepare_cached(
+                "SELECT id FROM listed WHERE master_id = ?1 ORDER BY have DESC, id LIMIT ?2",
+            )
+            .map_err(fail)?
+            .query_map(params![master_id, count], |row| row.get(0))
+            .map_err(fail)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(fail)
+    }
+
+    /// How far a master's versions are listed, read in one transaction. A page is listed
+    /// when it is fetched, not failed and not gone; the list's length is the `pagination`
+    /// of the reply to its highest page queued.
+    ///
+    /// # Errors
+    ///
+    /// When a read fails, or that reply has no page count.
+    pub fn versions(&self, master_id: u64) -> Result<Versions, DatabaseError> {
+        let fail = |error| failure(&self.path, error);
+        self.read(|| {
+            let (queued, last, clean): (u64, Option<u64>, u64) = self
+                .connection
+                .prepare_cached(
+                    "SELECT count(*), max(q.page),
+                            coalesce(sum(q.done = 1 AND r.gone = 0 AND r.error IS NULL), 0)
+                     FROM request q LEFT JOIN result r ON r.request = q.seq
+                     WHERE q.kind = ?1 AND q.id = ?2",
+                )
+                .and_then(|mut select| {
+                    select.query_row(
+                        params![RequestKind::MasterVersions as i64, master_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                })
+                .map_err(fail)?;
+            // Pages are queued one after another from 1, so a list with a page missing
+            // below its highest has none.
+            let Some(last) = last.filter(|&last| clean == queued && last == queued) else {
+                return Ok(Versions::Unlisted);
+            };
+            let pages: u64 = self
+                .connection
+                .prepare_cached(
+                    "SELECT json_extract(p.reply, '$.pagination.pages')
+                     FROM request q JOIN result_reply p ON p.request = q.seq
+                     WHERE q.kind = ?1 AND q.id = ?2 AND q.page = ?3",
+                )
+                .and_then(|mut select| {
+                    select.query_row(
+                        params![RequestKind::MasterVersions as i64, master_id, last],
+                        |row| row.get(0),
+                    )
+                })
+                .map_err(fail)?;
+            Ok(if pages <= last {
+                Versions::Listed
+            } else {
+                Versions::Stopped(last + 1)
+            })
+        })
+    }
+
+    /// Queues the first page of each of `master_ids`' versions in `tier`, at priority 0, as
+    /// `queue` does, and moves the pages of them queued before into `tier` the same way, so
+    /// a list's next page, which takes its page before's tier, is queued there too. Returns
+    /// how many first pages weren't queued before.
+    ///
+    /// # Errors
+    ///
+    /// When the write fails.
+    pub fn queue_versions(&mut self, master_ids: &[u64], tier: Tier) -> Result<u64, DatabaseError> {
+        let fail = |error| failure(&self.path, error);
+        let requests: Vec<(Request, f64)> = master_ids
+            .iter()
+            .map(|&id| {
+                let request = Request {
+                    kind: RequestKind::MasterVersions,
+                    id,
+                    page: 1,
+                };
+                (request, 0.0)
+            })
+            .collect();
+        let transaction = self.connection.transaction().map_err(fail)?;
+        let added = queue_in(&transaction, &requests, tier).map_err(fail)?;
+        {
+            let mut update = transaction
+                .prepare(
+                    "UPDATE request SET tier = ?3, priority = 0
+                     WHERE kind = ?1 AND id = ?2 AND page > 1 AND tier >= ?3",
+                )
+                .map_err(fail)?;
+            for &id in master_ids {
+                update
+                    .execute(params![RequestKind::MasterVersions as i64, id, tier as i64])
+                    .map_err(fail)?;
+            }
+        }
+        transaction.commit().map_err(fail)?;
+        Ok(added)
+    }
+
+    /// The tier a queued request is in.
+    ///
+    /// # Errors
+    ///
+    /// When the read fails or the request was never queued.
+    pub fn tier(&self, request: Request) -> Result<Tier, DatabaseError> {
+        let seq = self.seq(request)?;
+        self.connection
+            .prepare_cached("SELECT tier FROM request WHERE seq = ?1")
+            .and_then(|mut select| select.query_row([seq], |row| Tier::read(row.get(0)?)))
+            .map_err(|error| failure(&self.path, error))
     }
 
     /// The mean of every vote on the releases with values, `None` when none has a vote: what

@@ -1,6 +1,7 @@
-//! What the sync queues after the library (ADR 0030), worked out between requests from the
-//! scores, the catalog and what the community database holds, so the sync never runs out of
-//! work: the candidates of the lists the owner asked for whenever one is asked for, the
+//! What the sync queues after the library's releases (ADR 0030), worked out between requests
+//! from the scores, the catalog and what the community database holds, so the sync never
+//! runs out of work: the versions of the library's masters when the profile or the catalog
+//! changes (ADR 0038), the candidates of the lists the owner asked for whenever one is asked for, the
 //! popularity sweep once for each list the rebuild computes, then the candidates' ratings a
 //! batch at a time.
 //!
@@ -15,6 +16,7 @@ use catalog::discogs::{Catalog, Reading};
 use catalog::score::{self, Scores};
 
 use crate::asked::{self, Asked};
+use crate::master;
 use crate::profile;
 use crate::ratings;
 use crate::seed::Seeds;
@@ -32,6 +34,10 @@ pub(crate) struct Planner {
     exhausted: bool,
     /// The lists asked for at the last look, with when.
     asked: Vec<(SystemTime, Asked)>,
+    /// The kept profile's and the scores file's modification times when the library's
+    /// masters were last queued; `None` before the first look. A catalog rebuilt brings a
+    /// new list, so the scores file's time also says when the masters may have changed.
+    library: Option<(Option<SystemTime>, Option<SystemTime>)>,
 }
 
 impl Planner {
@@ -43,12 +49,13 @@ impl Planner {
     /// When the scores file or the seed lists exist but can't be read.
     pub(crate) fn changed(&self, data_dir: &Path) -> Result<bool, SyncError> {
         Ok(modified(&score::path(data_dir))? != self.scores
-            || asked::lists(data_dir)? != self.asked)
+            || asked::lists(data_dir)? != self.asked
+            || Some(library_files(data_dir)?) != self.library)
     }
 
     /// Queues what the scores, the catalog and the profile call for that isn't queued yet
-    /// at `now`: the candidates of the lists asked for when one was asked for since the last
-    /// look, the sweep of a list not swept before, and the next batch of ratings when nothing
+    /// at `now`: the library's masters' versions when the profile or the list changed, the
+    /// candidates of the lists asked for when one was asked for since the last look, the sweep of a list not swept before, and the next batch of ratings when nothing
     /// never fetched is due. `log` gets a line for each thing queued.
     ///
     /// # Errors
@@ -61,6 +68,12 @@ impl Planner {
         now: i64,
         log: &mut dyn FnMut(&str),
     ) -> Result<(), SyncError> {
+        let library = library_files(data_dir)?;
+        if Some(library) != self.library {
+            master::queue_library(db, data_dir, log)?;
+            // Only once they are queued, so a look that failed is tried again.
+            self.library = Some(library);
+        }
         // A rebuild renames a new file in, so its time changes with the list.
         let scores_modified = modified(&score::path(data_dir))?;
         if scores_modified != self.scores {
@@ -143,6 +156,15 @@ fn ratings(
         batch.len()
     ));
     Ok(true)
+}
+
+/// The kept profile's and the scores file's modification times, `None` for a file that
+/// isn't there.
+fn library_files(data_dir: &Path) -> Result<(Option<SystemTime>, Option<SystemTime>), SyncError> {
+    Ok((
+        modified(&profile::path(data_dir))?,
+        modified(&score::path(data_dir))?,
+    ))
 }
 
 /// A file's modification time, `None` when there is no file.

@@ -286,7 +286,10 @@ A queue of requests in the community database, in tiers, in this order
 ([ADR 0030](decisions/0030-candidate-scrape.md)). The sync works out what to queue after the
 library between requests, from the stored list, the catalog and the replies so far:
 
-1. **The library.** The profile's tagged release ids. Needs no catalog.
+1. **The library.** The profile's tagged release ids. Needs no catalog. Then, with the
+   catalog, the versions of their masters, every page, and each master's 20 most-owned
+   versions, the most owned first: what a master's rating is the mean of
+   ([ADR 0038](decisions/0038-a-master-s-rating.md)).
 2. **The discographies asked for.** The representatives of an artist's albums without
    community values, or with values over 90 days old, queued by the request for the
    discography, at most 500 a request, the most recently asked first. The last 5

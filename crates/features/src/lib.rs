@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod import;
 pub mod library;
 pub mod list;
+pub mod master;
 pub mod profile;
 pub mod query;
 pub mod rank;

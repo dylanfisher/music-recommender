@@ -173,7 +173,9 @@ artists and titles). `key`, `last_played` and `skips` are read only by
 ### `POST /v1/community`
 
 The values the community sync stored for some Discogs release ids, for the player's library
-columns: the community rating and its votes, have and want.
+columns: the community rating and its votes, have and want, and the rating of the release's
+master, as Discogs shows it on a master's page
+([ADR 0038](decisions/0038-a-master-s-rating.md)).
 
 ```json
 {"release_ids": [4242, 4343, 4444, 4545, 4646]}
@@ -186,11 +188,18 @@ library 1,000 at a time.
 {"ok": true, "releases": [
   {"release_id": 4242, "status": "fetched", "checked_at": 1794060000,
    "values": {"rating_average": 4.25, "rating_count": 87, "have": 1203, "want": 340,
-              "num_for_sale": 12, "lowest_price": 18.5}},
-  {"release_id": 4343, "status": "queued", "checked_at": null, "values": null},
-  {"release_id": 4444, "status": "failed", "checked_at": 1794070000, "values": null},
-  {"release_id": 4545, "status": "gone", "checked_at": 1794060100, "values": null},
-  {"release_id": 4646, "status": "not_queued", "checked_at": null, "values": null}
+              "num_for_sale": 12, "lowest_price": 18.5},
+   "master": {"master_id": 723, "rating_average": 4.64, "rating_count": 21544,
+              "versions_rated": 20, "versions_chosen": 20}},
+  {"release_id": 4343, "status": "queued", "checked_at": null, "values": null,
+   "master": {"master_id": 724, "rating_average": null, "rating_count": null,
+              "versions_rated": 0, "versions_chosen": null}},
+  {"release_id": 4444, "status": "failed", "checked_at": 1794070000, "values": null,
+   "master": null},
+  {"release_id": 4545, "status": "gone", "checked_at": 1794060100, "values": null,
+   "master": null},
+  {"release_id": 4646, "status": "not_queued", "checked_at": null, "values": null,
+   "master": null}
 ]}
 ```
 
@@ -203,6 +212,18 @@ once, where it first came. Every row has every field.
 | `status` | string | `fetched`: the sync has its values. `queued`: in the sync's queue and not fetched yet, possibly waiting to be tried again after a bad reply. `failed`: given up on after 10 bad replies, until the refresh 90 days later; `values` holds an earlier fetch's, if it had one. `gone`: Discogs answered 404, so the release is no longer there and has no values. `not_queued`: no profile sent it, so the sync doesn't know it. |
 | `checked_at` | integer or `null` | When the sync stored this answer: fetched, given up on, or found gone. `null` for `queued` and `not_queued`. For `failed` with values, the values are older than it. |
 | `values` | object or `null` | With `fetched`, and with `failed` after an earlier fetch; `null` otherwise. `rating_average` (number) and `rating_count`, `have`, `want` (integers), Discogs's `community.rating.average`, `community.rating.count`, `community.have` and `community.want`; `num_for_sale` (integer or `null`) and `lowest_price` (number or `null`), Discogs's own, `null` when the reply had none. |
+| `master` | object or `null` | The rating of the release's master; `null` when the catalog has the release without a master, doesn't have it, or there is no catalog yet. Every field is always present, below. |
+| `master.master_id` | integer | The master. |
+| `master.rating_average`, `master.rating_count` | number or `null`, integer or `null` | The mean of the votes on the releases counted, weighted by each one's votes (Σ average × count ÷ Σ count), and the votes summed. Once the master's versions are listed to their last page, the releases counted are its 20 most-owned versions, or every one when it has fewer; before that, the release asked about alone. Both `null` when none of them has a vote yet: a count of 0 never appears. |
+| `master.versions_rated` | integer | How many releases with votes went into the mean: before the versions are listed, 1 when the release's own values did, else 0. |
+| `master.versions_chosen` | integer or `null` | How many versions the mean is over, the most owned: 20, or the number of versions when fewer. `null` until the versions are listed to their last page. |
+
+The sync lists the versions of the masters of the profile's releases to their last page and
+fetches their 20 most-owned versions, the most owned first, so the first mean after the listing
+is the most-owned version's rating, and the mean takes in the rest as they come. Rows for two
+releases of one master have the same `master` once its versions are listed. A master of a
+release no profile sent still has a `master` row, read from what the sync holds: usually
+nothing yet.
 
 A status the client doesn't know is an error to show, never a row to skip. More than 1,000
 ids, an id out of range, or a field other than `release_ids` is a 400 `bad_request`. With no
@@ -252,7 +273,7 @@ Every field is always present; an absent value is `null`. Times are Unix seconds
 | `sync.running` | boolean | Whether a sync holds the sync lock. |
 | `sync.other_shape` | boolean | The community database's tables are from another version of the service, so it wasn't read and the counts are 0; the next sync replaces it. |
 | `sync.yielding_since` | integer or `null` | When the running sync began waiting for another client of the Discogs API; `null` unless `running`. |
-| `sync.library`, `sync.candidates` | object | The counts for the library's releases and for every other release (the discographies and lists asked for and the candidates' ratings); the popularity sweep's list requests are in neither, and show in `sync status` and the status page: `queued` (never fetched), `with_values` (including failed releases that had some), `failed` (given up on after 10 bad replies), `gone` (Discogs answered 404) and `due` (fetched or failed over 90 days ago). All integers. |
+| `sync.library`, `sync.candidates` | object | The counts for the library's releases, with the most-owned versions of their masters that a master's rating reads ([Community values](#community-values)), and for every other release (the discographies and lists asked for and the candidates' ratings); list requests, the popularity sweep's and the library masters' versions, are in neither, and show in `sync status` and the status page: `queued` (never fetched), `with_values` (including failed releases that had some), `failed` (given up on after 10 bad replies), `gone` (Discogs answered 404) and `due` (fetched or failed over 90 days ago). All integers. |
 | `sync.failures` | array | The most recent failed releases, newest first, each `{"release_id": integer, "error": string}`. Empty when none. |
 | `sync.requests_last_hour` | integer | Requests sent to Discogs in the last hour. |
 | `sync.last_error` | object or `null` | `{"at": integer, "message": string}`, the last error the sync recorded. |

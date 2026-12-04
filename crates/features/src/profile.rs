@@ -296,6 +296,11 @@ fn remove_stale(data_dir: &Path) -> Result<(), ProfileError> {
     Ok(())
 }
 
+/// Where the kept profile is in `data_dir`, for a reader that watches its modification time.
+pub(crate) fn path(data_dir: &Path) -> PathBuf {
+    data_dir.join(FILE_NAME)
+}
+
 /// The profile kept in `data_dir`, or `None` when none has been kept.
 ///
 /// # Errors
@@ -305,7 +310,7 @@ fn remove_stale(data_dir: &Path) -> Result<(), ProfileError> {
 /// request cap doesn't apply: `keep` writes the absent id and rating as `null`, so what it
 /// wrote can be longer than the request it came from.
 pub fn kept(data_dir: &Path) -> Result<Option<Profile>, ProfileError> {
-    let path = data_dir.join(FILE_NAME);
+    let path = path(data_dir);
     match read_file(&path, None) {
         Ok(profile) => Ok(Some(profile)),
         Err(ProfileError::Read(_, error)) if error.kind() == io::ErrorKind::NotFound => Ok(None),

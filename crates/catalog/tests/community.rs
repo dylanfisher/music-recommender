@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use catalog::community::{
     Community, Counts, Failure, Listed, ListedKind, Progress, Request, RequestKind, Stored, Tier,
-    Values,
+    Values, Versions,
 };
 use dir::data_dir;
 
@@ -794,4 +794,103 @@ fn stored_reads_each_ids_values_or_why_it_has_none_in_the_order_asked() {
         ]
     );
     assert_eq!(db.stored(&[]).unwrap(), []);
+}
+
+/// A master's versions page, `pages` long, as the sync stores it.
+fn versions_reply(pages: u64) -> String {
+    format!(r#"{{"pagination": {{"pages": {pages}}}, "versions": []}}"#)
+}
+
+/// A release row of a master's versions, with `have` owners.
+const fn version(id: u64, have: u64) -> Listed {
+    Listed {
+        kind: ListedKind::Release,
+        id,
+        have,
+        want: 0,
+    }
+}
+
+#[test]
+fn a_master_s_versions_are_listed_once_every_page_to_the_last_is_in() {
+    let mut db = Community::open(&data_dir("community", "versions")).unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Unlisted);
+    db.queue(&[(master(7, 1), 1.0)], Tier::Masters).unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Unlisted);
+    db.record_list(
+        master(7, 1),
+        &[],
+        &versions_reply(3),
+        Some(master(7, 2)),
+        10,
+    )
+    .unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Unlisted);
+    // The sweep stops at its cap with a page to go.
+    db.record_list(master(7, 2), &[], &versions_reply(3), None, 10)
+        .unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Stopped(3));
+    db.queue(&[(master(7, 3), 1.0)], Tier::Library).unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Unlisted);
+    db.record_list(master(7, 3), &[], &versions_reply(3), None, 10)
+        .unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Listed);
+    // A page answered 404 or failed leaves the list unlisted.
+    db.record_gone(master(7, 2), 20).unwrap();
+    assert_eq!(db.versions(7).unwrap(), Versions::Unlisted);
+    db.queue(&[(master(8, 1), 1.0)], Tier::Masters).unwrap();
+    db.record_list(master(8, 1), &[], &versions_reply(1), None, 10)
+        .unwrap();
+    assert_eq!(db.versions(8).unwrap(), Versions::Listed);
+    for attempt in 0..10 {
+        db.record_failure(master(8, 1), "a bad page", 20 + attempt)
+            .unwrap();
+    }
+    assert_eq!(db.versions(8).unwrap(), Versions::Unlisted);
+}
+
+#[test]
+fn a_master_s_most_owned_versions_come_most_owned_first_the_lower_id_among_equals() {
+    let mut db = Community::open(&data_dir("community", "most-owned-versions")).unwrap();
+    db.queue(&[(master(7, 1), 1.0)], Tier::Masters).unwrap();
+    let rows = [
+        version(30, 5),
+        version(20, 50),
+        version(10, 5),
+        version(40, 1),
+    ];
+    db.record_list(master(7, 1), &rows, &versions_reply(1), None, 10)
+        .unwrap();
+    assert_eq!(db.most_owned_versions(7, 3).unwrap(), [20, 10, 30]);
+    assert_eq!(db.most_owned_versions(7, 20).unwrap(), [20, 10, 30, 40]);
+    assert_eq!(db.most_owned_versions(8, 20).unwrap(), Vec::<u64>::new());
+}
+
+#[test]
+fn queueing_a_master_s_versions_moves_its_pages_queued_before_into_the_tier() {
+    let mut db = Community::open(&data_dir("community", "queue-versions")).unwrap();
+    db.queue(&[(master(7, 1), 5.0)], Tier::Masters).unwrap();
+    db.record_list(
+        master(7, 1),
+        &[],
+        &versions_reply(3),
+        Some(master(7, 2)),
+        10,
+    )
+    .unwrap();
+    db.queue(&[(master(9, 1), 1.0)], Tier::Library).unwrap();
+    assert_eq!(db.queue_versions(&[7, 8], Tier::Library).unwrap(), 1);
+    for request in [master(7, 1), master(7, 2), master(8, 1)] {
+        assert_eq!(db.tier(request).unwrap(), Tier::Library, "{request}");
+    }
+    // Page 2 is due, in the library tier, at priority 0, behind master 9 at 1.
+    assert_eq!(db.next_due(10).unwrap(), Some(master(9, 1)));
+    db.record_list(master(9, 1), &[], &versions_reply(1), None, 10)
+        .unwrap();
+    assert_eq!(db.next_due(10).unwrap(), Some(master(7, 2)));
+    // Never down a tier.
+    db.queue(&[(master(6, 1), 1.0)], Tier::Library).unwrap();
+    db.queue_versions(&[6], Tier::Masters).unwrap();
+    assert_eq!(db.tier(master(6, 1)).unwrap(), Tier::Library);
+    assert!(db.tier(master(5, 1)).is_err());
 }

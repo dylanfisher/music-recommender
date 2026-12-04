@@ -11,7 +11,9 @@ use catalog::discogs::{Catalog, Summary};
 use catalog::score::{self, Computed, Scores};
 // The community database, for the API tests, which write their fixtures through it as the
 // downloads tests write theirs through `download::Downloads`.
-pub use catalog::community::{Community, Counts, Fetched, Request, RequestKind, Tier, Values};
+pub use catalog::community::{
+    Community, Counts, Fetched, Listed, ListedKind, Request, RequestKind, Tier, Values,
+};
 use config::Config;
 use sources::discogs::pacing::{DEFAULT_LIMIT, WINDOW};
 use sources::discogs::set::{self, Dump};

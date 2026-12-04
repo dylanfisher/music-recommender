@@ -984,3 +984,73 @@ fn the_pause_flag_stops_list_requests_until_resumed() {
     sync::set_paused(&config, false).unwrap();
     assert_eq!(run(&config, &clock, None).unwrap().requests, 1);
 }
+
+/// A master's versions page of a list `pages` long, listing `ids` with `have(id)` owners.
+fn versions_page(pages: u64, ids: impl Iterator<Item = u64>, have: fn(u64) -> u64) -> String {
+    let rows: Vec<String> = ids
+        .map(|id| {
+            format!(
+                r#"{{"id": {id}, "stats": {{"community": {{"in_collection": {}, "in_wantlist": 0}}}}}}"#,
+                have(id)
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"pagination": {{"pages": {pages}}}, "versions": [{}]}}"#,
+        rows.join(", ")
+    )
+}
+
+#[test]
+fn a_library_master_s_versions_are_listed_to_the_end_and_its_most_owned_fetched_first() {
+    // Master 7's 25 versions over 3 pages: 25 is the most owned, then 3 and 4 alike, then
+    // the lower the id the more owners.
+    fn have(id: u64) -> u64 {
+        match id {
+            25 => 1000,
+            3 | 4 => 500,
+            _ => 100 - 3 * id,
+        }
+    }
+    let stub = Stub::start(|request| {
+        if request.path.starts_with("/masters/7/") {
+            let page: u64 = request.path.rsplit('=').next().unwrap().parse().unwrap();
+            let first = (page - 1) * 10 + 1;
+            reply(
+                200,
+                &[],
+                &versions_page(3, first..(first + 10).min(26), have),
+            )
+        } else if request.path.starts_with("/masters/8/") {
+            reply(200, &[], &versions_page(3, std::iter::empty(), have))
+        } else {
+            reply(200, &[], stub::RELEASE_JSON)
+        }
+    });
+    let config = setup("library-master", &stub, &[]);
+    let mut db = Community::open(&config.data_dir).unwrap();
+    db.queue(
+        &[(
+            Request {
+                kind: RequestKind::MasterVersions,
+                id: 8,
+                page: 1,
+            },
+            1.0,
+        )],
+        Tier::Masters,
+    )
+    .unwrap();
+    db.queue_versions(&[7], Tier::Library).unwrap();
+    run(&config, &FakeClock::new(), None).unwrap();
+    let paths: Vec<String> = stub.received().into_iter().map(|r| r.path).collect();
+    let mut expected: Vec<String> = (1..=3)
+        .map(|page| format!("/masters/7/versions?per_page=100&page={page}"))
+        .collect();
+    // The 20 most owned, the most owned first; 20 to 24 are left out.
+    let chosen = [25, 3, 4, 1, 2].into_iter().chain(5..=19);
+    expected.extend(chosen.map(|id| format!("/releases/{id}")));
+    // The sweep's master stops at its cap of 2 pages.
+    expected.extend((1..=2).map(|page| format!("/masters/8/versions?per_page=100&page={page}")));
+    assert_eq!(paths, expected);
+}

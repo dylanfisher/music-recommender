@@ -13,7 +13,7 @@ mod stub;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
-use catalog::community::{Community, Request, Tier, Values};
+use catalog::community::{Community, Request, RequestKind, Tier, Values};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::Duration;
@@ -307,5 +307,71 @@ fn an_idle_serve_starts_a_run_when_a_new_list_is_stored() {
     assert!(
         paths.iter().any(|path| path == "/releases/2008"),
         "{paths:?}"
+    );
+}
+
+/// Master 100's versions, its only page: its reissue 1002 owned ten times as often as 1001.
+const MASTER_100_PAGE: &str = r#"{"pagination": {"pages": 1}, "versions": [
+    {"id": 1001, "stats": {"community": {"in_collection": 5, "in_wantlist": 1}}},
+    {"id": 1002, "stats": {"community": {"in_collection": 50, "in_wantlist": 2}}}
+]}"#;
+
+#[test]
+fn a_library_release_s_master_has_its_versions_listed_and_the_most_owned_fetched_next() {
+    let config = library("library-master", vec![tagged(1001, 10)]);
+    let stub = Stub::start(|request| {
+        let body = if request.path.starts_with("/masters/100/") {
+            MASTER_100_PAGE
+        } else if request.path.starts_with("/artists/") {
+            EMPTY_ARTIST_PAGE
+        } else {
+            stub::RELEASE_JSON
+        };
+        reply(200, &[], body)
+    });
+    // The library's release, its master's versions, and their most owned, all ahead of the
+    // asked lists; 1001, the next most owned, was fetched first.
+    assert_eq!(
+        asked(&config, &stub, &FakeClock::new())[..3],
+        ["/releases/1001", "/masters/100/versions", "/releases/1002"]
+    );
+}
+
+#[test]
+fn a_library_master_the_sweep_stopped_at_its_cap_is_listed_to_its_end() {
+    let config = library("library-master-stopped", vec![tagged(1001, 10)]);
+    // The sweep listed 2 of master 100's 3 pages before the profile named a release of it.
+    let master = |page| Request {
+        kind: RequestKind::MasterVersions,
+        id: 100,
+        page,
+    };
+    let page = r#"{"pagination": {"pages": 3}, "versions": []}"#;
+    let mut db = Community::open(&config.data_dir).unwrap();
+    db.queue(&[(master(1), 1.0)], Tier::Masters).unwrap();
+    db.record_list(master(1), &[], page, Some(master(2)), clock::START)
+        .unwrap();
+    db.record_list(master(2), &[], page, None, clock::START)
+        .unwrap();
+    let stub = Stub::start(|request| {
+        let body = if request.path.starts_with("/masters/100/") {
+            MASTER_100_PAGE
+        } else if request.path.starts_with("/artists/") {
+            EMPTY_ARTIST_PAGE
+        } else {
+            stub::RELEASE_JSON
+        };
+        reply(200, &[], body)
+    });
+    let client = Client::new(&stub.url, support::TOKEN);
+    sync::run(&config, &client, &FakeClock::new(), Some(3), &mut |_| {}).unwrap();
+    let paths: Vec<String> = stub.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/releases/1001",
+            "/masters/100/versions?per_page=100&page=3",
+            "/releases/1002"
+        ]
     );
 }
