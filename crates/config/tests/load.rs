@@ -510,9 +510,9 @@ fn reads_the_backup_table_with_its_defaults() {
     let path = write("backup", &format!("{}{BACKUP}", valid()), 0o600);
     let backup = config::load(&path).unwrap().backup.unwrap();
     assert_eq!(backup.dir, PathBuf::from("/Users/someone/mnt/backups"));
-    // Off and 7 when absent (ADR 0039).
+    // Off, and the newest two sets, when absent (ADR 0039).
     assert!(!backup.daily);
-    assert_eq!(backup.keep, 7);
+    assert_eq!(backup.keep, 2);
     let path = write(
         "backup_set",
         &format!("{}{BACKUP}daily = true\nkeep = 30\n", valid()),

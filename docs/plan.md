@@ -823,7 +823,7 @@ save it (and have it all save the config)". Nothing backed the data directory up
 in ADR 0039 (the backup) and ADR 0040 (the page's forms).
 
 - [ ] **13.1 The config.** A `[backup]` table, off when absent: `dir` (absolute, required with
-      the table), `daily` (off when absent) and `keep` (complete sets kept, 7 when absent).
+      the table), `daily` (off when absent) and `keep` (complete sets kept, 2 when absent).
       `config` reads it with the rest and can write it back: only the `[backup]` table's text
       changes, the file stays 0600 and is replaced by a rename. `serve` reads the table again
       at each use, so a save takes effect without a restart.

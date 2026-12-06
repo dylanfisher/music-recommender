@@ -18,9 +18,15 @@ in [ADR 0040](0040-status-page-forms.md).
 
 - **Config.** An optional `[backup]` table: `dir`, an absolute path, required with the table;
   `daily`, `true` or `false`, off when absent; `keep`, a whole number from 1, how many
-  complete sets are kept, 7 when absent. Unknown keys are refused, as everywhere. Without the
+  complete sets are kept, 2 when absent. Unknown keys are refused, as everywhere. Without the
   table backups are off. `dir` isn't checked to exist when the config is read, as `[dumps]
   dir` isn't (ADR 0022): a backup checks it when it runs.
+- **Two sets by default.** The owner wants the copy off the Mac more than a history (owner,
+  2026-12-05: "the main reason i want the backup is just so its not on the same machine"), so
+  the default is small. It isn't 1: a backup taken after a database was emptied or damaged,
+  for example by ADR 0006's reset of a file of another shape, would replace the only good
+  copy within a day. With 2 the set before it survives a day longer. `keep = 1` is allowed
+  for an owner who wants it.
 - **Read again at each use.** `serve` doesn't hold the table from its start: the backup
   thread, the status and the pages read it from the file each time (`config::backup`, which
   runs `load`'s checks on the whole file). A save from the page takes effect without a

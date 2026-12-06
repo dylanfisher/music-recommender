@@ -21,7 +21,7 @@
 //! | `[dumps]` `monthly` | no | Whether `serve` fetches and imports each month's dumps; off when absent. |
 //! | `[backup]` `dir` | with `[backup]` | An absolute path: the folder the backups' sets are written to, as this Mac mounts it. |
 //! | `[backup]` `daily` | no | Whether `serve` backs up when the newest set is a day old; off when absent. |
-//! | `[backup]` `keep` | no | How many complete sets are kept, a whole number from 1; 7 when absent. |
+//! | `[backup]` `keep` | no | How many complete sets are kept, a whole number from 1; 2 when absent. |
 //!
 //! `[slskd]` and `[staging]` turn on the Soulseek downloads (docs/downloads.md, ADR 0007) and
 //! come together or not at all. `[dumps]` turns on the dumps commands (ADR 0022), and
@@ -71,8 +71,9 @@ const BACKUP_DAILY: &str = "backup.daily";
 const BACKUP_KEEP: &str = "backup.keep";
 
 /// How many complete backup sets are kept when the file doesn't set `[backup] keep` (ADR
-/// 0039): a week of daily sets.
-pub const DEFAULT_BACKUP_KEEP: u32 = 7;
+/// 0039): the newest and the one before it, so a backup of a database just emptied or
+/// damaged doesn't replace the only good copy.
+pub const DEFAULT_BACKUP_KEEP: u32 = 2;
 
 /// The downloads' pacing when the file doesn't set it (docs/downloads.md, Downloading).
 const DEFAULT_STALL_MINUTES: u32 = 30;
