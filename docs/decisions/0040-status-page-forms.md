@@ -38,7 +38,10 @@ owner's browser (cross-site request forgery), so it needs a check a browser does
   has exactly one `Origin` header, and it is `http://` followed by the request's one `Host`
   header, compared without regard to case. A browser sends `Origin` with every form POST and
   a page can't change it, so a form posted from another site names that site (or `null`) and
-  gets an HTML `403`, as does a request with no `Origin`. They are matched before the bearer,
+  gets an HTML `403`, as does a request with no `Origin`. The `Host` header must also name
+  this Mac in a form a public name can't take (see Amendments): a page on a name the
+  attacker controls sends that name as both `Host` and `Origin`, and the comparison alone
+  would pass it. They are matched before the bearer,
   as `GET /status` is, and their body is capped at 4 KB. Every other POST path keeps the
   bearer first and then the 404 (ADR 0008), `/status/backup/x` included.
 - **Methods.** `Allow` names what each path takes: `GET` for `/status`, `GET, POST` for
@@ -53,7 +56,8 @@ owner's browser (cross-site request forgery), so it needs a check a browser does
   the page's sign-in in ADR 0031 and asked for the setting on the page; a prompt for the
   forms alone brings it back.
 - **A CSRF token in the form** — rejected for now: it needs state per page load or a secret to
-  sign with, and the `Origin` check stops the same attack in every browser the owner uses.
+  sign with, and the `Origin` check with the `Host` rule stops the same attack in every
+  browser the owner uses.
 - **Check `Referer`** — rejected: browsers may drop it by policy, and `Origin` is what they
   send for this purpose.
 - **JSON POSTs from JavaScript** — rejected: the page has no script, and a form works with
@@ -71,6 +75,20 @@ owner's browser (cross-site request forgery), so it needs a check a browser does
   only the `[backup]` table. It never writes anything else. The owner asked for the setting
   on the page ("make it configurable via the status page") on 2026-12-05.
 - The forms are the first change a browser can make to the service; a later form follows the
-  same pattern: a GET page, a POST checked by `Origin`, a 303 after it.
+  same pattern: a GET page, a POST checked by `Host` and `Origin`, a 303 after it.
 - The player's routes and their shapes are unchanged; `POST /v1/sync/status` doesn't show the
   backups, since the shipped player refuses a field it doesn't know.
+- A browser that opens the page at a name with a dot that isn't `.local`, say a name the
+  owner adds for the Mac in DNS, gets the 403 on both forms: open it at the IP address, the
+  `.local` name or the bare host name instead.
+
+## Amendments
+
+- 2026-12-05: the `Origin` check alone didn't stop another site. A page on a name the attacker
+  rebinds in DNS to this Mac's LAN address is the same origin to the browser, and sends
+  `Host: evil.example:7878` with `Origin: http://evil.example:7878`, which match. Before the
+  comparison the two POSTs now also need the one `Host` header's host to be an IP address
+  literal (v4, or v6 in brackets), `localhost`, a name ending in `.local`, or a name with no
+  dot, without regard to case and with an optional `:port`. A public name is none of those,
+  so a rebound name gets the same HTML `403`. This stops other sites' pages in the owner's
+  browser; it doesn't add a sign-in, so any client on the LAN can still post the forms.

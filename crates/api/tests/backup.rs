@@ -388,6 +388,60 @@ fn the_forms_are_taken_only_from_the_service_s_own_page() {
     );
 }
 
+/// A POST of the run form with `host` as its `Host` and `http://<host>` as its `Origin`.
+fn run_from(host: &str) -> Vec<u8> {
+    format!(
+        "POST /status/backup/run HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn the_forms_are_taken_only_at_a_host_a_public_name_can_t_be() {
+    let server = start("host", Some(""));
+    for host in [
+        "192.168.1.20",
+        "192.168.1.20:7878",
+        "[fe80::1]",
+        "[::1]:7878",
+        "localhost",
+        "LOCALHOST:7878",
+        "mbp2021.local",
+        "MBP2021.Local:7878",
+        "mbp2021",
+        "mbp2021:7878",
+    ] {
+        let page = fetch(server.addr, &run_from(host));
+        assert_eq!(page.status, 303, "{host}: {page:?}");
+    }
+    // A page on a name the attacker points at this Mac's address controls both headers, so
+    // they match; the name itself is refused, on both forms.
+    let before = server.config_text();
+    let body = format!("dir={}&keep=9", encoded(&server.nas));
+    for host in [
+        "evil.example:7878",
+        "evil.example",
+        "local.evil.example",
+        "evil.example.local.com",
+        "192.168.1.20.evil.example",
+        "[fe80::1",
+        "fe80::1",
+        "evil.example:x",
+    ] {
+        for path in ["/status/backup", "/status/backup/run"] {
+            let raw = format!(
+                "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let page = fetch(server.addr, raw.as_bytes());
+            assert_eq!(page.status, 403, "{host} {path}: {page:?}");
+        }
+    }
+    assert_eq!(server.config_text(), before);
+}
+
 #[test]
 fn every_other_post_keeps_the_bearer_first() {
     let server = start("bearer", Some(""));

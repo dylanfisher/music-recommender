@@ -102,11 +102,15 @@ are the owner's too, not the player's routes:
 - **`POST /status/backup/run`**, the "Back up now" button: asks `serve`'s backup thread for a
   backup now and is a `303` to `/status`; without a `[backup]` table, an HTML 400 that says
   to set the folder first.
-- **No bearer, but the page's own `Origin`:** the two POSTs are taken only when the request has
-  one `Origin` header that is `http://` and the request's `Host` header, compared without
-  regard to case. No `Origin`, `Origin: null` or any other origin is an HTML `403`. They are
-  matched before the token, and their body is capped at 4 KB. Every other POST path,
-  `/status/backup/x` included, is the bearer first and then the 404.
+- **No bearer, but a local `Host` and the page's own `Origin`:** the two POSTs are taken only
+  when the request has one `Host` header whose host is an IP address (v4, or v6 in
+  brackets), `localhost`, a name ending in `.local` or a name with no dot, with an optional
+  `:port`, and one `Origin` header that is `http://` and that `Host`, both compared without
+  regard to case. Any other `Host`, such as a public name rebound to the Mac's address, no
+  `Origin`, `Origin: null` or any other origin is an HTML `403`. They are matched before the
+  token, and their body is capped at 4 KB. Every other POST path, `/status/backup/x`
+  included, is the bearer first and then the 404. Any client on the LAN can still post them,
+  since the page has no sign-in.
 
 ## Profile
 

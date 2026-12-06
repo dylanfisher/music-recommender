@@ -54,8 +54,9 @@ pub(crate) fn answer(request: &Request, config: &Config, backups: &Requests) -> 
     if !request.same_origin() {
         return message(
             403,
-            "This form is taken only from the service's own status page: the request's \
-             Origin header doesn't name the host it was sent to.",
+            "This form is taken only from the service's own status page, opened at the Mac's \
+             IP address, localhost, a .local name or a name without a dot: the request's \
+             Host header isn't one of those, or its Origin header doesn't name that host.",
         );
     }
     if request.path == RUN_PATH {

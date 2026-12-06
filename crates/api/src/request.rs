@@ -2,7 +2,7 @@
 //! with a cap, all within one deadline.
 
 use std::io::{self, BufRead, Read};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
 use std::time::Instant;
 
 use crate::reply::Refusal;
@@ -39,10 +39,12 @@ impl Request {
         authorization(&self.headers)
     }
 
-    /// Whether the request comes from a page of this server (ADR 0040): it has one `Origin`
-    /// header, and that is `http://` and the request's one `Host` header, compared without
-    /// regard to case. A browser sends `Origin` with every form POST, so a form posted from
-    /// another site's page names that site, or `null`, and fails.
+    /// Whether the request comes from a page of this server (ADR 0040): its one `Host`
+    /// header names this Mac in a way a public name can't (`local_host`), and its one
+    /// `Origin` header is `http://` and that `Host`, compared without regard to case. A
+    /// browser sends `Origin` with every form POST, so a form posted from another site's page
+    /// names that site, or `null`, and fails. A page on a name rebound to this Mac's address
+    /// sends that name in both headers, so the `Host` rule is what refuses it.
     pub(crate) fn same_origin(&self) -> bool {
         let one = |name: &str| {
             let mut values = self.headers.iter().filter(|(n, _)| n == name);
@@ -52,7 +54,7 @@ impl Request {
             }
         };
         match (one("origin"), one("host")) {
-            (Some(origin), Some(host)) if !host.is_empty() => {
+            (Some(origin), Some(host)) if local_host(host) => {
                 origin
                     .get(..7)
                     .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
@@ -61,6 +63,42 @@ impl Request {
             _ => false,
         }
     }
+}
+
+/// Whether `host`, a `Host` header, names this Mac in a form no public DNS name has: an IP
+/// address (v4, or v6 in brackets), `localhost`, a name ending in `.local` (Bonjour), or a
+/// name with no dot, each with an optional `:port` and without regard to case. A DNS
+/// rebinding attack needs a name the attacker controls, and every such name has a dot and
+/// isn't one of these.
+fn local_host(host: &str) -> bool {
+    let (name, port) = if let Some(bracketed) = host.strip_prefix('[') {
+        let Some((address, port)) = bracketed.split_once(']') else {
+            return false;
+        };
+        if address.parse::<Ipv6Addr>().is_err() {
+            return false;
+        }
+        (None, port)
+    } else {
+        match host.find(':') {
+            Some(colon) => (Some(&host[..colon]), &host[colon..]),
+            None => (Some(host), ""),
+        }
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    let name_ok = name.is_none_or(|name| {
+        !name.is_empty()
+            && (name.parse::<Ipv4Addr>().is_ok()
+                || name.eq_ignore_ascii_case("localhost")
+                || name.rsplit_once('.').is_some_and(|(label, last)| {
+                    !label.is_empty() && last.eq_ignore_ascii_case("local")
+                })
+                || !name.contains('.'))
+    });
+    port_ok && name_ok
 }
 
 /// The `Authorization` header among `headers`, whose names are lowercase.
