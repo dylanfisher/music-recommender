@@ -14,7 +14,7 @@ use features::download::{NewJob, Policy, Source};
 use features::list::{self, Ask, Of, SeedSlots};
 use features::rediscover::Kept;
 use features::{
-    download, evaluate, fetch, import, profile, rescore, stager, staging, status, sync,
+    backup, download, evaluate, fetch, import, profile, rescore, stager, staging, status, sync,
 };
 use sources::discogs::api::{self as discogs_api, Client};
 use sources::discogs::download::Client as DumpsClient;
@@ -52,10 +52,13 @@ commands:
                         the config's [dumps] dir, if it is newer than the newest there
   dumps import          build the catalog from the newest complete set of Discogs dumps in
                         the config's [dumps] dir, resuming one that was interrupted
+  backup                gzip the databases that can't be rebuilt into a new set in the
+                        config's [backup] dir, keeping its newest `keep` sets
   serve                 the launch agent: the player's API, the downloads when the config
                         has [slskd] and [staging], the dumps' fetch and import each day
                         with [dumps] monthly = true, the library's scores after each
-                        import and profile, and sync whenever there is work
+                        import and profile, a backup each day with [backup] daily = true
+                        or when the status page asks, and sync whenever there is work
 
 --config defaults to ~/Library/Application Support/music-recommender/config.toml";
 
@@ -143,6 +146,10 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             println!("{summary}");
         }
+        ["backup"] => {
+            let summary = backup::run(&config()?, &clock).map_err(|e| e.to_string())?;
+            println!("{summary}");
+        }
         ["downloads", rest @ ..] => downloads(&config()?, rest, unknown())?,
         ["dumps", rest @ ..] => dumps(&config()?, rest, unknown())?,
         ["recommend", rest @ ..] => {
@@ -184,6 +191,20 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
                     &scores_config,
                     &scores_clock,
                     &scores_requests,
+                    &mut |line| println!("{line}"),
+                )
+            });
+            // Always: it reads [backup] from the file each time round, so turning backups on
+            // from the page needs no restart.
+            let backups = backup::Requests::default();
+            let backup_config = Arc::clone(&config);
+            let backup_requests = backups.clone();
+            let backup_clock: Arc<dyn Clock> = Arc::new(SystemClock);
+            keep("the backups", move || {
+                backup::serve(
+                    &backup_config,
+                    &backup_clock,
+                    &backup_requests,
                     &mut |line| println!("{line}"),
                 )
             });

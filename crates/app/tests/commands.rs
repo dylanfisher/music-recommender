@@ -487,6 +487,35 @@ fn serve_scores_at_its_start_and_after_a_profile_is_posted() {
 }
 
 #[test]
+fn backup_writes_a_set_and_sync_status_shows_it() {
+    let setup = setup("backup");
+    let err = setup.fails(&["backup"]);
+    assert!(err.contains("no [backup] table"), "{err}");
+    let nas = setup.dir.join("nas");
+    let config_text = fs::read_to_string(&setup.config).unwrap()
+        + &format!("[backup]\ndir = \"{}\"\n", nas.display());
+    fs::write(&setup.config, config_text).unwrap();
+    // The folder isn't there: the backup fails and doesn't create it.
+    let err = setup.fails(&["backup"]);
+    assert!(err.contains(&nas.display().to_string()), "{err}");
+    assert!(!nas.exists());
+    fs::create_dir(&nas).unwrap();
+    features::status::Community::open(&setup.dir.join("data")).unwrap();
+    let out = setup.ok(&["backup"]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with("backup: wrote "), "{out}");
+    let sets = support::files(&nas);
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    assert_eq!(support::files(&nas.join(&sets[0])), ["community.sqlite.gz"]);
+    let status = setup.ok(&["sync", "status"]);
+    assert!(
+        status.contains("newest backup: under a minute ago, "),
+        "{status}"
+    );
+    assert!(status.contains("backups: on demand, to "), "{status}");
+}
+
+#[test]
 fn dumps_import_and_fetch_refuse_a_config_without_the_table() {
     let setup = setup("dumps-no-table");
     let err = setup.fails(&["dumps", "import"]);
