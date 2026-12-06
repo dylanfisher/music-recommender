@@ -482,8 +482,7 @@ impl Status {
 impl BackupStatus {
     /// The settings in words: `daily, to /Volumes/NAS/backups, keeping 7 sets`, `off, …`, or
     /// the config's error.
-    #[must_use]
-    pub fn settings_words(&self) -> String {
+    fn settings_words(&self) -> String {
         match &self.settings {
             Err(error) => format!("the config can't be read: {error}"),
             Ok(None) => "off, the config has no [backup] table".to_string(),

@@ -541,14 +541,18 @@ fn is_backup_header(line: &str) -> bool {
 /// written, synced and renamed over it. The folder is synced after, so the rename survives
 /// a power cut.
 fn replace(path: &Path, text: &str) -> Result<(), ConfigError> {
-    let name = path
-        .file_name()
-        .map_or_else(|| "config".into(), |name| name.to_string_lossy());
-    let next = path.with_file_name(format!(".{name}.next"));
     let failed = |at: &Path| {
         let path = at.to_path_buf();
         move |error| ConfigError::Write { path, error }
     };
+    // `read` read the file, so it has a name.
+    let name = path.file_name().ok_or_else(|| {
+        failed(path)(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a file's path",
+        ))
+    })?;
+    let next = path.with_file_name(format!(".{}.next", name.to_string_lossy()));
     // Left by a save that stopped part way; it never replaced the file.
     match fs::remove_file(&next) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {

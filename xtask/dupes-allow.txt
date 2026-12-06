@@ -126,3 +126,10 @@ words
 # (docs/api.md), and the releases dump's element of that name (sources::discogs::release):
 # the source's spelling, kept on the way in.
 master_id
+# The `backup` command's name, the config's `[backup]` table name, the settings form's
+# `daily` field and the status's `daily` mode word, and the `http://` an slskd URL starts
+# with against the scheme a form's Origin must have: each pair is two facts that share a
+# spelling (ADRs 0039 and 0040).
+backup
+daily
+http://

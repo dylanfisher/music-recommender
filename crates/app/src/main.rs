@@ -220,6 +220,7 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
                     &api_rescore,
                     &SeedSlots::new(api::SEED_REQUESTS),
                     &Kept::default(),
+                    &backups,
                 )
             });
             if let Some(settings) = &config.downloads {

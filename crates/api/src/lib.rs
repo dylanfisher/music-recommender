@@ -1,6 +1,7 @@
 //! The HTTP API the player talks to: a small HTTP/1.1 server on `std::net` (ADR 0008), the
 //! bearer-token check, size caps on what it reads, and the routes in `docs/api.md`; and the
-//! owner's status page, `GET /status`, signed in with HTTP Basic (ADR 0021). The downloads'
+//! owner's status page, `GET /status`, open without a sign-in (ADR 0031), with its backup
+//! settings page and forms (ADR 0040). The downloads'
 //! job shape and snapshot reader are public for the commands, which print and read the same
 //! JSON.
 //!
@@ -17,15 +18,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use config::Config;
+use features::backup::Requests as Backups;
 use features::clock::Clock;
 use features::list::SeedSlots;
 use features::rediscover::Kept;
 use features::rescore::Requests;
 
+mod backup;
 mod body;
 mod community;
 pub mod downloads;
 mod feedback;
+mod form;
 mod profile;
 mod recommendations;
 mod rediscover;
@@ -87,7 +91,11 @@ pub const LIMITS: Limits = Limits {
 
 /// Serves the API on `listener` forever. The status page reads the time from `clock`; a
 /// profile kept asks `rescore` for the scores' rebuild; Rediscover keeps its seeds' read in
-/// `rediscover`, shared by every request.
+/// `rediscover`, shared by every request; the status page's forms ask `backups` for a backup.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a part the app makes and every request's thread shares"
+)]
 pub fn serve(
     listener: &TcpListener,
     config: &Arc<Config>,
@@ -96,6 +104,7 @@ pub fn serve(
     rescore: &Requests,
     seed_slots: &SeedSlots,
     rediscover: &Kept,
+    backups: &Backups,
 ) -> ! {
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -122,6 +131,7 @@ pub fn serve(
             rescore: rescore.clone(),
             seed_slots: seed_slots.clone(),
             rediscover: rediscover.clone(),
+            backups: backups.clone(),
         };
         thread::spawn(move || {
             let _slot = slot;
@@ -133,11 +143,12 @@ pub fn serve(
 }
 
 /// What every request's thread shares with the others: the scores' rebuild requests, the
-/// seed lists' slots and Rediscover's kept seeds.
+/// seed lists' slots, Rediscover's kept seeds and the backups' requests.
 struct Shared {
     rescore: Requests,
     seed_slots: SeedSlots,
     rediscover: Kept,
+    backups: Backups,
 }
 
 /// A connection's place in the count, given back when its thread ends, panics included.
@@ -190,6 +201,7 @@ fn answer(
                 &shared.rescore,
                 &shared.seed_slots,
                 &shared.rediscover,
+                &shared.backups,
             ),
             false,
         ),

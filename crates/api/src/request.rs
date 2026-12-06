@@ -6,13 +6,16 @@ use std::net::TcpStream;
 use std::time::Instant;
 
 use crate::reply::Refusal;
-use crate::status;
+use crate::{backup, status};
 
-/// The method every route takes but the status page.
+/// The method every route takes but the pages.
 pub(crate) const METHOD: &str = "POST";
 
-/// The status page's method, for its path alone (ADR 0021).
+/// The pages' method, for their paths alone (ADRs 0021 and 0040).
 const PAGE_METHOD: &str = "GET";
+
+/// The paths a GET reaches, each matched whole.
+const PAGES: [&str; 2] = [status::PATH, backup::PATH];
 
 /// The longest request line or header line, in bytes.
 const MAX_LINE: usize = 8 * 1024;
@@ -22,7 +25,7 @@ const MAX_HEADERS: usize = 64;
 /// A request read to its end.
 #[derive(Debug)]
 pub(crate) struct Request {
-    /// `GET /status` rather than a POST: the browser's page, with no body.
+    /// A GET of one of the `PAGES` rather than a POST: a browser's page, with no body.
     pub(crate) page: bool,
     pub(crate) path: String,
     /// Names are lowercase.
@@ -34,6 +37,29 @@ impl Request {
     /// The `Authorization` header, where both sign-ins are.
     pub(crate) fn authorization(&self) -> Option<&str> {
         authorization(&self.headers)
+    }
+
+    /// Whether the request comes from a page of this server (ADR 0040): it has one `Origin`
+    /// header, and that is `http://` and the request's one `Host` header, compared without
+    /// regard to case. A browser sends `Origin` with every form POST, so a form posted from
+    /// another site's page names that site, or `null`, and fails.
+    pub(crate) fn same_origin(&self) -> bool {
+        let one = |name: &str| {
+            let mut values = self.headers.iter().filter(|(n, _)| n == name);
+            match (values.next(), values.next()) {
+                (Some((_, value)), None) => Some(value.as_str()),
+                _ => None,
+            }
+        };
+        match (one("origin"), one("host")) {
+            (Some(origin), Some(host)) if !host.is_empty() => {
+                origin
+                    .get(..7)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+                    && origin[7..].eq_ignore_ascii_case(host)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -99,7 +125,7 @@ impl Read for Deadline<'_> {
     }
 }
 
-/// Reads a POST request, or a `GET /status` with no body. `max_body` gives a POST's cap on
+/// Reads a POST request, or a GET of a page with no body. `max_body` gives a POST's cap on
 /// its body in bytes from its path and `Authorization` header, read before the body is, or
 /// the refusal that answers it unread.
 pub(crate) fn read(
@@ -136,14 +162,9 @@ pub(crate) fn read(
     }
     // The path is matched whole, as the routes match theirs: a query string makes another
     // path, which takes POST.
-    let page = method == PAGE_METHOD && path == status::PATH;
+    let page = method == PAGE_METHOD && PAGES.contains(&path.as_str());
     if method != METHOD && !page {
-        let allow = if path == status::PATH {
-            PAGE_METHOD
-        } else {
-            METHOD
-        };
-        return Err(Refusal::MethodNotAllowed(allow).into());
+        return Err(Refusal::MethodNotAllowed(allowed(&path)).into());
     }
     if page {
         // A length of zero says what a GET already is, and RFC 9110 allows it; any other
@@ -194,6 +215,16 @@ pub(crate) fn read(
         headers,
         body,
     })
+}
+
+/// The methods `path` takes, for `Allow`: the status page GET, the backup settings page GET
+/// and its form's POST, every other path POST.
+fn allowed(path: &str) -> &'static str {
+    match path {
+        status::PATH => PAGE_METHOD,
+        backup::PATH => "GET, POST",
+        _ => METHOD,
+    }
 }
 
 /// Whether `text` is a `Content-Length` of zero: digits only, all zeros.

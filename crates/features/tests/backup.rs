@@ -84,7 +84,7 @@ impl Setup {
     }
 
     fn back_up(&self, clock: &dyn Clock) -> Result<backup::Summary, BackupError> {
-        backup::back_up(self.data(), &self.table(), clock)
+        backup::run(&self.config, clock)
     }
 }
 

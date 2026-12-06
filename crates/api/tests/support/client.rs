@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::thread;
 
 use api::Limits;
+use features::backup;
 use features::clock::{Clock, SystemClock};
 use features::list::SeedSlots;
 use features::rediscover::Kept;
@@ -59,6 +60,41 @@ pub(crate) fn serve_slots(
     rescore: Requests,
     seed_slots: SeedSlots,
 ) -> SocketAddr {
+    serve_all(
+        config,
+        limits,
+        clock,
+        rescore,
+        seed_slots,
+        backup::Requests::default(),
+    )
+}
+
+/// `serve_at`, with the status page's forms asking `backups` for a backup.
+pub(crate) fn serve_backups(
+    config: config::Config,
+    clock: Arc<dyn Clock>,
+    backups: backup::Requests,
+) -> SocketAddr {
+    serve_all(
+        config,
+        api::LIMITS,
+        clock,
+        Requests::default(),
+        SeedSlots::new(api::SEED_REQUESTS),
+        backups,
+    )
+}
+
+/// The server with every shared part given.
+fn serve_all(
+    config: config::Config,
+    limits: Limits,
+    clock: Arc<dyn Clock>,
+    rescore: Requests,
+    seed_slots: SeedSlots,
+    backups: backup::Requests,
+) -> SocketAddr {
     let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -71,6 +107,7 @@ pub(crate) fn serve_slots(
             &rescore,
             &seed_slots,
             &Kept::default(),
+            &backups,
         )
     });
     addr

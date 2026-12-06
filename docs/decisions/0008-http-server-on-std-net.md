@@ -5,7 +5,8 @@
   amended by [0021](0021-status-page-get-and-basic-sign-in.md) (one GET route, `GET /status`,
   signed in with HTTP Basic); amended by
   [0024](0024-profile-community-and-feedback-routes.md) (a 32 MB body for `POST /v1/profile`,
-  read only with the token).
+  read only with the token); amended by [0040](0040-status-page-forms.md) (a second GET,
+  `GET /status/backup`, and two form POSTs checked by `Origin` instead of the bearer).
 
 ## Context
 

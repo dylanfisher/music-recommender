@@ -28,11 +28,11 @@ port; there is no Bonjour yet.
   `Connection: close`, and the server
   closes after it. No keep-alive, no chunked bodies either way.
 - **POST only**, to every route, with a JSON object as the body (`{}` when a route takes
-  nothing) and exactly one `Content-Length`. `Transfer-Encoding` is refused. The one
-  exception is the owner's [status page](#status-page), `GET /status`, which the player
-  doesn't use.
+  nothing) and exactly one `Content-Length`. `Transfer-Encoding` is refused. The
+  exceptions are the owner's [status page](#status-page) and its backup settings page and
+  forms, which the player doesn't use.
 - **The token:** `Authorization: Bearer <player_token>` on every request, checked before the
-  route.
+  route, but for the status page's GETs and forms.
 - **Caps:** a request line or header line of 8 KB, 64 headers, a body of 256 KB, and 10 s for
   the whole request to arrive. The [profile](#post-v1profile)'s body may be 32 MB, read only
   with the token: a request to its path without it is the 401 before the body is read.
@@ -51,7 +51,7 @@ route are with the route. Only these are other statuses, each with the same `ok:
 | 404 | `not_found` | No route at the path. Query strings aren't read: `/v1/ping?x` is a 404. |
 | 400 | `various_artists` | For `POST /v1/recommendations`'s `discography`: `artist_id` is 194, Various Artists, which has no discography. Refused before the catalog is read. |
 | 404 | `unknown_artist` | For `POST /v1/recommendations`'s `discography`: the catalog has no artist with `artist_id`. |
-| 405 | `method_not_allowed` | A method other than POST, but for `GET /status`. Comes with `Allow: POST`, or `Allow: GET` for the path `/status`. |
+| 405 | `method_not_allowed` | A method the path doesn't take: anything but POST, but for `GET /status` and `GET /status/backup`. Comes with `Allow: POST`, `Allow: GET` for the path `/status`, or `Allow: GET, POST` for `/status/backup`. |
 | 408 | `timeout` | The whole request didn't arrive within 10 s. |
 | 500 | `internal` | The service couldn't read or write its database, or failed answering the request. `message` says what failed. |
 | 503 | `busy` | 16 connections are already open, or, for `POST /v1/recommendations`, 4 requests are already computing or waiting for a seed list. Try again. |
@@ -72,10 +72,12 @@ route are with the route. Only these are other statuses, each with the same `ok:
 
 `GET /status` is an HTML page for the owner's browser, not for the player
 ([ADR 0021](decisions/0021-status-page-get-and-basic-sign-in.md)). It shows what `sync status`
-prints and reloads itself every 30 s: the community sync, the dumps and a Scores section, which
-holds the same two facts as the `scores:` and `scores rebuilding:` lines of `sync status`. It
-is the only GET: the path is matched whole, so `/status?x` and any other GET are the 405
-above, and `POST /status` is a POST like any other.
+prints and reloads itself every 30 s: the community sync, the dumps, a Scores section, which
+holds the same two facts as the `scores:` and `scores rebuilding:` lines of `sync status`, and
+a Backups section with the backup lines ([ADR 0039](decisions/0039-backups.md)), a link to
+the settings page and a "Back up now" button. `GET /status` and `GET /status/backup` are the
+only GETs: the paths are matched whole, so `/status?x`, `/status/backup/` and any other GET
+are the 405 above, and `POST /status` is a POST like any other.
 
 - **Sign-in:** none ([ADR 0031](decisions/0031-status-page-without-sign-in.md)). Any
   `Authorization` header is ignored, and the page is never a `401`.
@@ -83,6 +85,28 @@ above, and `POST /status` is a POST like any other.
   page with a 200, and the error with a 500 when the status can't be read. A GET with a body is the JSON `400 bad_request` above: `Content-Length: 0` is
   accepted, any other length and `Transfer-Encoding` are refused. Any other method on
   `/status` (`HEAD`, `PUT`) is a 405 with `Allow: GET`.
+
+The backup settings page and the two forms ([ADR 0040](decisions/0040-status-page-forms.md))
+are the owner's too, not the player's routes:
+
+- **`GET /status/backup`** shows the config's `[backup]` table in a form: the folder, daily,
+  and the sets to keep. It doesn't reload itself, which would wipe a half-typed form. Opens
+  without a sign-in, as the status page does.
+- **`POST /status/backup`**, the form's Save: a body of
+  `application/x-www-form-urlencoded` with `dir`, `keep`, and `daily=on` when the box is
+  checked. The folder must be an absolute path to a folder that exists, and `keep` a whole
+  number from 1 to 100. A save writes the table to the config file and is a `303 See Other`
+  to `/status/backup`; a refusal (a bad field, a bad escape, text that isn't UTF-8, a config
+  that can't be written) is the settings page again with the message and the values sent,
+  with a 400.
+- **`POST /status/backup/run`**, the "Back up now" button: asks `serve`'s backup thread for a
+  backup now and is a `303` to `/status`; without a `[backup]` table, an HTML 400 that says
+  to set the folder first.
+- **No bearer, but the page's own `Origin`:** the two POSTs are taken only when the request has
+  one `Origin` header that is `http://` and the request's `Host` header, compared without
+  regard to case. No `Origin`, `Origin: null` or any other origin is an HTML `403`. They are
+  matched before the token, and their body is capped at 4 KB. Every other POST path,
+  `/status/backup/x` included, is the bearer first and then the 404.
 
 ## Profile
 

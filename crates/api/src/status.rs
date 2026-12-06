@@ -6,9 +6,10 @@ use config::Config;
 use features::clock::Clock;
 use features::status::{self, RequestKind, Status, Tier};
 
+use crate::backup;
 use crate::reply::Reply;
 
-/// The page's path, the only one a GET reaches.
+/// The page's path.
 pub(crate) const PATH: &str = "/status";
 
 /// How often the page reloads itself, in seconds.
@@ -26,14 +27,20 @@ pub(crate) fn answer(config: &Config, clock: &dyn Clock) -> Reply {
             ),
         ),
     };
-    Reply::html(code, vec![], document(&body))
+    Reply::html(code, vec![], document(&body, true))
 }
 
-/// A whole page around `body`, reloading every `REFRESH_SECONDS`.
-fn document(body: &str) -> String {
+/// A whole page around `body`, reloading every `REFRESH_SECONDS` when `reload` is set. A
+/// page with a form to fill in doesn't reload, which would wipe what was typed.
+pub(crate) fn document(body: &str, reload: bool) -> String {
+    let refresh = if reload {
+        format!("<meta http-equiv=\"refresh\" content=\"{REFRESH_SECONDS}\">\n")
+    } else {
+        String::new()
+    };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta http-equiv=\"refresh\" content=\"{REFRESH_SECONDS}\">\n\
+         {refresh}\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <title>music-recommender</title>\n<style>\n\
          body {{ font: 15px/1.5 -apple-system, sans-serif; margin: 1.5em; max-width: 48em; }}\n\
@@ -47,7 +54,43 @@ fn document(body: &str) -> String {
 
 /// One section for each part of the service, written as HTML.
 fn sections(status: &Status) -> String {
-    community_sync(status) + &dumps(status) + &scores(status)
+    community_sync(status) + &dumps(status) + &scores(status) + &backups(status)
+}
+
+/// The backups' section (ADR 0039): when they run, the folder and how many sets are kept,
+/// the newest set, whether one runs and the last failure; a link to the settings page and
+/// the "Back up now" button (ADR 0040).
+fn backups(status: &Status) -> String {
+    let state = &status.backup;
+    let mut html = String::from("<section id=\"backups\">\n<h2>Backups</h2>\n<dl>\n");
+    match &state.settings {
+        Err(error) => {
+            html += &item(
+                "Backups",
+                &format!("the config can't be read: {}", escape(error)),
+            );
+        }
+        Ok(None) => html += &item("Backups", "off: the config has no [backup] table"),
+        Ok(Some(settings)) => {
+            html += &item("Backups", state.mode_words());
+            html += &item("Folder", &escape(&settings.dir.display().to_string()));
+            html += &item("Sets kept", &settings.keep.to_string());
+        }
+    }
+    if let Some(newest) = status.backup_newest_words() {
+        html += &item("Newest set", &escape(&newest));
+    }
+    html += &item("Running", &escape(&state.running_words()));
+    html += &item("Last failure", &escape(&status.backup_failure_words()));
+    html += &[
+        "</dl>\n<p><a href=\"",
+        backup::PATH,
+        "\">Backup settings</a></p>\n<form method=\"post\" action=\"",
+        backup::RUN_PATH,
+        "\"><button type=\"submit\">Back up now</button></form>\n</section>\n",
+    ]
+    .concat();
+    html
 }
 
 /// The scores' section: the list in use and whether a rebuild runs.
@@ -60,7 +103,7 @@ fn scores(status: &Status) -> String {
 }
 
 /// One `<dt>`/`<dd>` pair of a definition list.
-fn item(name: &str, value: &str) -> String {
+pub(crate) fn item(name: &str, value: &str) -> String {
     format!("<dt>{name}</dt><dd>{value}</dd>\n")
 }
 
@@ -254,7 +297,7 @@ fn dumps(status: &Status) -> String {
 /// `text` with the characters HTML gives a meaning to written as references, so text
 /// from outside (Discogs, the database, an error) shows as text in an element or an
 /// attribute.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

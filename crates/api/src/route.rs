@@ -1,6 +1,7 @@
 //! The routes: the token check, then the path, then the route's body.
 
 use config::Config;
+use features::backup::Requests as Backups;
 use features::clock::Clock;
 use features::list::SeedSlots;
 use features::rediscover::Kept;
@@ -10,7 +11,7 @@ use serde_json::{Map, Value};
 use crate::reply::{Refusal, Reply};
 use crate::request::Request;
 use crate::{
-    Limits, community, downloads, feedback, profile, recommendations, rediscover, status,
+    Limits, backup, community, downloads, feedback, profile, recommendations, rediscover, status,
     sync_status, threads, token,
 };
 
@@ -62,13 +63,16 @@ impl Route {
 /// The cap on the body of a POST to `path` with `authorization`, read before the body. The
 /// profile is the one body larger than `Limits::max_body`, and only a client with the token
 /// gets its cap, so no one else can make a thread hold 32 MB: a request to its path without
-/// the token is refused before its body is read.
+/// the token is refused before its body is read. The status page's forms get a few KB.
 pub(crate) fn max_body(
     path: &str,
     authorization: Option<&str>,
     config: &Config,
     limits: &Limits,
 ) -> Result<usize, Refusal> {
+    if backup::is_form(path) {
+        return Ok(backup::MAX_BODY);
+    }
     match Route::at(path) {
         Some(Route::Profile) => {
             if token::authorizes(authorization, config.player_token.secret()) {
@@ -88,8 +92,10 @@ const DOWNLOADS: &str = "/v1/downloads/";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Answers a request read to its end. The token is checked before the path, so a client
-/// without it can't learn which routes exist. `GET /status`, the one request that isn't a
-/// POST, signs in its own way: a browser can't send the bearer. A profile kept asks
+/// without it can't learn which routes exist. The pages' GETs and the status page's two
+/// form POSTs come before it, since a browser can't send the bearer: the pages open without a
+/// sign-in (ADR 0031) and the forms are taken only from the service's own page (ADR 0040),
+/// and ask `backups` for a backup or to read the settings again. A profile kept asks
 /// `rescore` for the scores' rebuild; Rediscover and Threads keep their seeds' read in
 /// `kept`.
 pub(crate) fn answer(
@@ -99,9 +105,17 @@ pub(crate) fn answer(
     rescore: &Requests,
     slots: &SeedSlots,
     kept: &Kept,
+    backups: &Backups,
 ) -> Reply {
     if request.page {
-        return status::answer(config, clock);
+        return if request.path == backup::PATH {
+            backup::page(config)
+        } else {
+            status::answer(config, clock)
+        };
+    }
+    if backup::is_form(&request.path) {
+        return backup::answer(request, config, backups);
     }
     if !token::authorizes(request.authorization(), config.player_token.secret()) {
         return Refusal::Unauthorized.into();

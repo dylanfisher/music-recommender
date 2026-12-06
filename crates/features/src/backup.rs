@@ -199,7 +199,7 @@ pub fn run(config: &Config, clock: &dyn Clock) -> Result<Summary, BackupError> {
 ///
 /// When the folder is missing or isn't a folder, another backup runs, none of the databases
 /// exists, or a copy, a write or a delete fails. No complete set is left by a failure.
-pub fn back_up(
+pub(crate) fn back_up(
     data_dir: &Path,
     backup: &Backup,
     clock: &dyn Clock,
@@ -490,7 +490,7 @@ pub fn found(dir: &Path) -> io::Result<Sets> {
 
 /// A size in bytes in words, to three figures: `512 bytes`, `1.21 MB`, `10.9 GB`.
 #[must_use]
-pub fn size_words(bytes: u64) -> String {
+pub(crate) fn size_words(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
         return format!("{bytes} bytes");

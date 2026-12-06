@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use serde_json::{Map, Value, json};
 
 use crate::request::METHOD;
-use crate::status;
+use crate::{backup, status};
 
 const JSON: &str = "application/json";
 const HTML: &str = "text/html; charset=utf-8";
@@ -25,8 +25,8 @@ pub(crate) enum Refusal {
     Unauthorized,
     /// No route at this path.
     NotFound,
-    /// A method other than POST, but for `GET /status`. Holds the one method the path
-    /// takes, for `Allow`.
+    /// A method the path doesn't take: anything but POST, but for the pages' GETs. Holds
+    /// what the path takes, for `Allow`.
     MethodNotAllowed(&'static str),
     /// The whole request didn't arrive within the read deadline.
     Timeout,
@@ -136,8 +136,9 @@ impl From<Refusal> for Reply {
                 405,
                 "method_not_allowed",
                 format!(
-                    "every route takes {METHOD} but the page, GET {}",
-                    status::PATH
+                    "every route takes {METHOD} but the pages, GET {} and GET {}",
+                    status::PATH,
+                    backup::PATH
                 ),
                 vec![("Allow", allow)],
             ),
@@ -166,8 +167,10 @@ impl From<Refusal> for Reply {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",

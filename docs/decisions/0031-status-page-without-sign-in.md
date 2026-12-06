@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-11
 - **Status:** accepted; amends [0021](0021-status-page-get-and-basic-sign-in.md) (drops its
-  HTTP Basic sign-in)
+  HTTP Basic sign-in); amended by [0040](0040-status-page-forms.md) (without a sign-in, the
+  backup settings can be changed and a backup started)
 
 ## Context
 

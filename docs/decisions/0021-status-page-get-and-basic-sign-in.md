@@ -3,7 +3,9 @@
 - **Date:** 2026-11-10
 - **Status:** accepted; amends [0008](0008-http-server-on-std-net.md) (one GET route,
   `GET /status`, and HTTP Basic sign-in for it); amended by
-  [0031](0031-status-page-without-sign-in.md) (the page opens without a sign-in)
+  [0031](0031-status-page-without-sign-in.md) (the page opens without a sign-in); amended by
+  [0040](0040-status-page-forms.md) (a second GET, the backup settings page, and two forms:
+  the page is no longer the only GET nor read-only)
 
 ## Context
 
