@@ -98,7 +98,9 @@ in [ADR 0040](0040-status-page-forms.md).
   none; without the table, or with `daily = false`, only when asked. After a failure it waits
   an hour before the next scheduled try (`RETRY_AFTER_FAILURE`, as the dumps' loop does); a
   backup asked for runs at once regardless. It wakes at least hourly to read the table again,
-  and at once when the page saves it. Each outcome is logged.
+  and at once when the page saves it. Its waits are timed by a sleeper thread, since a sleep
+  can't be cut short, and a new one starts only when none outstanding wakes in time: a
+  client posting the forms in a loop doesn't pile up threads. Each outcome is logged.
 - **From the command line.** `music-recommender backup` runs one backup with the config's
   table, prints a line, and fails without the table.
 - **The status.** `features::status` gains the backups: off, on demand or daily, the folder,

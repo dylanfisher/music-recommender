@@ -494,12 +494,41 @@ fn a_backup_asked_for_runs_at_once_with_daily_off() {
     let line = lines.recv_timeout(WAIT).unwrap();
     assert!(line.contains(SET_AT_START), "{line}");
     assert_eq!(names(&setup.nas), [SET_AT_START]);
+    // The sleep the request cut short wakes in time for the next wait, so no other starts;
+    // when it ends, the thread reads the table, asks for nothing and sleeps again.
+    assert!(sleeps.recv_timeout(Duration::from_millis(100)).is_err());
+    drop(stale);
     let (wait, _release) = next_sleep(&sleeps);
     assert_eq!(wait, Duration::from_hours(1));
-    // The wait the request cut short ends and asks for nothing.
-    drop(stale);
-    assert!(lines.recv_timeout(Duration::from_millis(100)).is_err());
+    assert!(lines.try_recv().is_err());
     assert!(!requests.pending());
+}
+
+#[test]
+fn many_asks_in_a_row_leave_one_sleeper() {
+    // No database, so each backup asked for fails at once and logs a line.
+    let setup = setup("many-asks", "");
+    let (clock, sleeps) = Stepped::new();
+    let requests = Requests::default();
+    let lines = serving(&setup, &clock, &requests);
+    let (wait, _first) = next_sleep(&sleeps);
+    assert_eq!(wait, Duration::from_hours(1));
+    for _ in 0..50 {
+        requests.request();
+        let line = lines.recv_timeout(WAIT).unwrap();
+        assert!(line.starts_with("error: backup: "), "{line}");
+    }
+    // The first sleep still wakes the thread in time for each wait after it, so none starts.
+    let mut more = Vec::new();
+    while let Ok(sleep) = sleeps.recv_timeout(Duration::from_millis(100)) {
+        more.push(sleep);
+    }
+    assert_eq!(
+        more.len(),
+        0,
+        "{:?}",
+        more.iter().map(|(d, _)| d).collect::<Vec<_>>()
+    );
 }
 
 #[test]

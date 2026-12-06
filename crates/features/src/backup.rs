@@ -15,7 +15,7 @@ use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use catalog::backup::DATABASES;
 use catalog::community::LockError;
@@ -549,8 +549,10 @@ struct State {
     asked: bool,
     /// The thread is to read the table again: a save, or its wait is over.
     woken: bool,
-    /// Counts the thread's waits, so a wait cut short doesn't end a later one.
-    wait: u64,
+    /// The thread is in `wait`, so a sleeper that ends now wakes it.
+    waiting: bool,
+    /// When each sleeper thread outstanding wakes, by the clock.
+    sleepers: Vec<SystemTime>,
 }
 
 impl Requests {
@@ -581,32 +583,39 @@ impl Requests {
     }
 
     /// Waits until a backup is asked for, the thread is woken, or `clock` has waited
-    /// `duration`. The clock waits on a thread of its own, since a clock's wait can't be cut
-    /// short; when it ends after the thread has moved on, it does nothing.
+    /// `duration`, perhaps less. The clock waits on a sleeper thread of its own, since a
+    /// clock's wait can't be cut short, and one is started only when no sleeper outstanding
+    /// wakes by the time this wait needs: a wait cut short leaves its sleeper running, and a
+    /// client posting the forms in a loop would otherwise start one per post. A sleeper that
+    /// ends while the thread waits wakes it, even before the time needed, and the thread
+    /// reads the table and waits again.
     fn wait(&self, clock: &Arc<dyn Clock>, duration: Duration) {
-        let wait = {
-            let mut state = lock(&self.0.state);
-            state.wait += 1;
-            state.wait
-        };
-        let requests = self.clone();
-        let clock = Arc::clone(clock);
-        thread::spawn(move || {
-            clock.sleep(duration);
-            let mut state = lock(&requests.0.state);
-            if state.wait == wait {
-                state.woken = true;
-                drop(state);
-                requests.0.wake.notify_one();
-            }
-        });
+        let wakes = clock.now() + duration;
+        let mut state = lock(&self.0.state);
+        if !state.sleepers.iter().any(|sleeper| *sleeper <= wakes) {
+            state.sleepers.push(wakes);
+            let requests = self.clone();
+            let clock = Arc::clone(clock);
+            thread::spawn(move || {
+                clock.sleep(duration);
+                let mut state = lock(&requests.0.state);
+                if let Some(at) = state.sleepers.iter().position(|sleeper| *sleeper == wakes) {
+                    state.sleepers.swap_remove(at);
+                }
+                if state.waiting {
+                    state.woken = true;
+                    drop(state);
+                    requests.0.wake.notify_one();
+                }
+            });
+        }
+        state.waiting = true;
         let mut state = self
             .0
             .wake
-            .wait_while(lock(&self.0.state), |state| !state.asked && !state.woken)
+            .wait_while(state, |state| !state.asked && !state.woken)
             .unwrap_or_else(PoisonError::into_inner);
-        // A wait that ends now can no longer wake the thread.
-        state.wait += 1;
+        state.waiting = false;
     }
 }
 
