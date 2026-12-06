@@ -264,6 +264,26 @@ fn a_refused_save_shows_the_form_again_with_what_was_sent() {
 }
 
 #[test]
+fn a_refused_form_shows_a_config_that_can_t_be_read() {
+    let server = start("refused-unreadable", Some("keep = 4\n"));
+    let broken = format!("{}unknown_key = 1\n", server.config_text());
+    fs::write(&server.config.path, &broken).unwrap();
+    for body in ["dir=%zz&keep=2", "dir=%2F&keep=2&x=1"] {
+        let page = server.save(body);
+        assert_eq!(page.status, 400, "{body}: {page:?}");
+        assert!(page.body.contains("<strong>Not saved:</strong>"), "{body}");
+        assert!(
+            page.body
+                .contains("<strong>The config can't be read:</strong>"),
+            "{body}: {}",
+            page.body
+        );
+        assert!(page.body.contains("unknown key"), "{body}: {}", page.body);
+        assert_eq!(server.config_text(), broken, "{body}");
+    }
+}
+
+#[test]
 fn a_folder_name_with_markup_in_it_is_escaped_everywhere() {
     let server = start("escaped", None);
     let odd = server.nas.join("a<b\"c&d");

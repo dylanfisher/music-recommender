@@ -31,6 +31,9 @@ const MAX_KEEP: u32 = 100;
 /// What the page says above a refused save.
 const NOT_SAVED: &str = "Not saved:";
 
+/// What the page says above the error reading the config file.
+const CANT_READ: &str = "The config can't be read:";
+
 /// Whether `path` is one of the forms' POST paths.
 pub(crate) fn is_form(path: &str) -> bool {
     path == PATH || path == RUN_PATH
@@ -39,12 +42,8 @@ pub(crate) fn is_form(path: &str) -> bool {
 /// Answers `GET /status/backup` with the form, holding the table as it is in the file.
 pub(crate) fn page(config: &Config) -> Reply {
     match config::backup(&config.path) {
-        Ok(table) => settings(200, &Fields::from(table.as_ref()), None),
-        Err(error) => settings(
-            500,
-            &Fields::from(None),
-            Some(("The config can't be read:", &error.to_string())),
-        ),
+        Ok(table) => settings(200, &Fields::from(table.as_ref()), &[]),
+        Err(error) => settings(500, &Fields::from(None), &[(CANT_READ, &error.to_string())]),
     }
 }
 
@@ -64,25 +63,11 @@ pub(crate) fn answer(request: &Request, config: &Config, backups: &Requests) -> 
     }
     let submitted = match form::parse(&request.body) {
         Ok(fields) => fields,
-        Err(problem) => {
-            let saved = config::backup(&config.path).ok().flatten();
-            return settings(
-                400,
-                &Fields::from(saved.as_ref()),
-                Some((NOT_SAVED, &problem)),
-            );
-        }
+        Err(problem) => return unread(config, &problem),
     };
     let fields = match Fields::read(&submitted) {
         Ok(fields) => fields,
-        Err(problem) => {
-            let saved = config::backup(&config.path).ok().flatten();
-            return settings(
-                400,
-                &Fields::from(saved.as_ref()),
-                Some((NOT_SAVED, &problem)),
-            );
-        }
+        Err(problem) => return unread(config, &problem),
     };
     match fields
         .check()
@@ -92,7 +77,20 @@ pub(crate) fn answer(request: &Request, config: &Config, backups: &Requests) -> 
             backups.reread();
             see_other(PATH)
         }
-        Err(problem) => settings(400, &fields, Some((NOT_SAVED, &problem))),
+        Err(problem) => settings(400, &fields, &[(NOT_SAVED, &problem)]),
+    }
+}
+
+/// A form refused before its fields could be read: the settings page with the table as it
+/// is in the file, or the error reading it beside `problem`.
+fn unread(config: &Config, problem: &str) -> Reply {
+    match config::backup(&config.path) {
+        Ok(saved) => settings(400, &Fields::from(saved.as_ref()), &[(NOT_SAVED, problem)]),
+        Err(error) => settings(
+            400,
+            &Fields::from(None),
+            &[(NOT_SAVED, problem), (CANT_READ, &error.to_string())],
+        ),
     }
 }
 
@@ -195,12 +193,13 @@ impl Fields {
     }
 }
 
-/// The settings page with `fields` in its form and `problem`, a label and its text, above
-/// it.
-fn settings(code: u16, fields: &Fields, problem: Option<(&str, &str)>) -> Reply {
-    let note = problem.map_or_else(String::new, |(label, text)| {
-        format!("<p><strong>{label}</strong> {}</p>\n", escape(text))
-    });
+/// The settings page with `fields` in its form and `problems`, each a label and its text,
+/// above it.
+fn settings(code: u16, fields: &Fields, problems: &[(&str, &str)]) -> Reply {
+    let mut note = String::new();
+    for (label, text) in problems {
+        note += &["<p><strong>", label, "</strong> ", &escape(text), "</p>\n"].concat();
+    }
     let checked = if fields.daily { " checked" } else { "" };
     let html = format!(
         "<section id=\"backup-settings\">\n<h2>Backup settings</h2>\n\

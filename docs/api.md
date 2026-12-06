@@ -98,7 +98,8 @@ are the owner's too, not the player's routes:
   number from 1 to 100. A save writes the table to the config file and is a `303 See Other`
   to `/status/backup`; a refusal (a bad field, a bad escape, text that isn't UTF-8, a config
   that can't be written) is the settings page again with the message and the values sent,
-  with a 400.
+  with a 400. A form whose fields can't be read shows the table as saved instead, or the
+  error reading the config beside the message.
 - **`POST /status/backup/run`**, the "Back up now" button: asks `serve`'s backup thread for a
   backup now and is a `303` to `/status`; without a `[backup]` table, an HTML 400 that says
   to set the folder first.
