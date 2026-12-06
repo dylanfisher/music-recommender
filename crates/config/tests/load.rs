@@ -502,3 +502,265 @@ fn refuses_a_community_weight_out_of_range_or_not_a_number() {
         assert!(message.contains("`community_weight`"), "{message}");
     }
 }
+
+const BACKUP: &str = "[backup]\ndir = \"/Users/someone/mnt/backups\"\n";
+
+#[test]
+fn reads_the_backup_table_with_its_defaults() {
+    let path = write("backup", &format!("{}{BACKUP}", valid()), 0o600);
+    let backup = config::load(&path).unwrap().backup.unwrap();
+    assert_eq!(backup.dir, PathBuf::from("/Users/someone/mnt/backups"));
+    // Off and 7 when absent (ADR 0039).
+    assert!(!backup.daily);
+    assert_eq!(backup.keep, 7);
+    let path = write(
+        "backup_set",
+        &format!("{}{BACKUP}daily = true\nkeep = 30\n", valid()),
+        0o600,
+    );
+    let backup = config::load(&path).unwrap().backup.unwrap();
+    assert!(backup.daily);
+    assert_eq!(backup.keep, 30);
+    // `backup` reads the table alone, from the file as it is now.
+    assert_eq!(config::backup(&path).unwrap(), Some(backup));
+    let path = write("no_backup", &valid(), 0o600);
+    assert!(config::load(&path).unwrap().backup.is_none());
+    assert_eq!(config::backup(&path).unwrap(), None);
+}
+
+#[test]
+fn refuses_backup_values_of_the_wrong_shape() {
+    let base = valid();
+    let cases = [
+        (
+            "backup_not_a_table",
+            format!("backup = 1\n{base}"),
+            "backup",
+        ),
+        (
+            "backup_no_dir",
+            format!("{base}[backup]\ndaily = true\n"),
+            "backup.dir",
+        ),
+        (
+            "backup_relative",
+            format!("{base}[backup]\ndir = \"backups\"\n"),
+            "backup.dir",
+        ),
+        (
+            "backup_daily_not_a_bool",
+            format!("{base}{BACKUP}daily = \"yes\"\n"),
+            "backup.daily",
+        ),
+        (
+            "backup_keep_zero",
+            format!("{base}{BACKUP}keep = 0\n"),
+            "backup.keep",
+        ),
+        (
+            "backup_keep_text",
+            format!("{base}{BACKUP}keep = \"7\"\n"),
+            "backup.keep",
+        ),
+        (
+            "backup_unknown",
+            format!("{base}{BACKUP}dayly = true\n"),
+            "backup.dayly",
+        ),
+    ];
+    for (name, text, key) in cases {
+        let path = write(name, &text, 0o600);
+        let (error, message) = refusal(&path);
+        assert!(message.contains(&format!("`{key}`")), "{name}: {message}");
+        assert!(
+            matches!(
+                (name, &error),
+                ("backup_not_a_table", ConfigError::NotATable { .. })
+                    | ("backup_no_dir", ConfigError::MissingKey { .. })
+                    | ("backup_relative", ConfigError::NotAbsolute { .. })
+                    | ("backup_daily_not_a_bool", ConfigError::NotABool { .. })
+                    | (
+                        "backup_keep_zero" | "backup_keep_text",
+                        ConfigError::NotACount { .. }
+                    )
+                    | ("backup_unknown", ConfigError::UnknownKey { .. })
+            ),
+            "{name}: {error:?}"
+        );
+        assert!(config::backup(&path).is_err(), "{name}");
+    }
+}
+
+/// A `Backup` to save.
+fn backup_to(dir: &str, daily: bool, keep: u32) -> config::Backup {
+    config::Backup {
+        dir: PathBuf::from(dir),
+        daily,
+        keep,
+    }
+}
+
+/// A file with comments, odd spacing and a table after where `[backup]` goes, which the
+/// writer must keep byte for byte.
+fn commented() -> String {
+    format!(
+        "# the owner's notes\ndiscogs_token = \"{TOKEN}\"   # keep secret\n\n\
+         player_token = \"{PLAYER_TOKEN}\"\ndata_dir = \"/Users/someone/data\"\n\
+         [dumps]   # the NAS\ndir = \"/Users/someone/mnt/music/discogs\"\n\nmonthly = true\n"
+    )
+}
+
+#[test]
+fn saving_the_backup_appends_the_table_and_keeps_every_other_byte() {
+    let before = commented();
+    let path = write("save_append", &before, 0o600);
+    config::save_backup(&path, &backup_to("/Volumes/NAS/backups", true, 3)).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(after.starts_with(&before), "{after}");
+    assert_eq!(
+        &after[before.len()..],
+        "\n[backup]\ndir = \"/Volumes/NAS/backups\"\ndaily = true\nkeep = 3\n"
+    );
+    let config = config::load(&path).unwrap();
+    assert_eq!(
+        config.backup,
+        Some(backup_to("/Volumes/NAS/backups", true, 3))
+    );
+    assert!(config.dumps.unwrap().monthly);
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(setup::files(path.parent().unwrap()), ["config.toml"]);
+}
+
+#[test]
+fn saving_the_backup_replaces_the_table_where_it_was() {
+    let head = commented();
+    let before = format!(
+        "{head}\n[backup]  # nightly\ndir = \"/old\"\nkeep = 9\n\n[slskd]\n\
+         url = \"http://127.0.0.1:5030\"\napi_key = \"{SLSKD_KEY}\"\n\
+         downloads_dir = \"/Users/someone/soulseek/downloads\"\n{STAGING}"
+    );
+    let path = write("save_replace", &before, 0o600);
+    config::save_backup(&path, &backup_to("/new", false, 7)).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    // The old table's lines, from its header to the next one, are gone; every other line is
+    // as it was, and the new table is at the end.
+    let kept = before.replace("[backup]  # nightly\ndir = \"/old\"\nkeep = 9\n\n", "");
+    let expected = format!("{kept}\n[backup]\ndir = \"/new\"\ndaily = false\nkeep = 7\n");
+    assert_eq!(after, expected);
+    let config = config::load(&path).unwrap();
+    assert_eq!(config.backup, Some(backup_to("/new", false, 7)));
+    assert_eq!(config.downloads.unwrap().slskd_api_key.secret(), SLSKD_KEY);
+    // Saved again, the file doesn't grow.
+    config::save_backup(&path, &backup_to("/new", false, 7)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+}
+
+#[test]
+fn saving_the_backup_escapes_the_folder_as_a_toml_string() {
+    let path = write("save_escaped", &valid(), 0o600);
+    let dir = "/Volumes/NAS/a \"quoted\" \\ folder\u{e9}\ttab";
+    config::save_backup(&path, &backup_to(dir, false, 1)).unwrap();
+    assert_eq!(
+        config::backup(&path).unwrap(),
+        Some(backup_to(dir, false, 1))
+    );
+}
+
+#[test]
+fn saving_the_backup_refuses_a_table_it_cant_edit_and_leaves_the_file() {
+    let base = valid();
+    for (name, text, says) in [
+        (
+            "save_dotted",
+            format!("backup.dir = \"/x\"\n{base}"),
+            "[backup] table",
+        ),
+        (
+            "save_inline",
+            format!("backup = {{ dir = \"/x\" }}\n{base}"),
+            "[backup] table",
+        ),
+        (
+            "save_spaced",
+            format!("{base}[ backup ]\ndir = \"/x\"\n"),
+            "[backup] table",
+        ),
+        (
+            "save_quoted",
+            format!("{base}[\"backup\"]\ndir = \"/x\"\n"),
+            "[backup] table",
+        ),
+        // A sub-table is a key `load` doesn't know, refused before any edit.
+        (
+            "save_sub_table",
+            format!("{base}[backup]\ndir = \"/x\"\n[backup.more]\nkeep = 1\n"),
+            "`backup.more`",
+        ),
+    ] {
+        let path = write(name, &text, 0o600);
+        let error = config::save_backup(&path, &backup_to("/y", true, 2)).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains(&path.display().to_string()),
+            "{name}: {message}"
+        );
+        assert!(message.contains(says), "{name}: {message}");
+        for secret in SECRETS {
+            assert!(!message.contains(secret), "{name}: {message}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), text, "{name}");
+        assert_eq!(
+            setup::files(path.parent().unwrap()),
+            ["config.toml"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn saving_the_backup_refuses_what_load_would_and_leaves_the_file() {
+    let path = write("save_relative", &valid(), 0o600);
+    let error = config::save_backup(&path, &backup_to("backups", true, 2)).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ConfigError::NotAbsolute {
+                key: "backup.dir",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let error = config::save_backup(&path, &backup_to("/x", true, 0)).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ConfigError::NotACount {
+                key: "backup.keep",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), valid());
+    // A file load refuses for another reason is refused, not rewritten, and so is one others
+    // can read.
+    let broken = format!("{}unknown_key = 1\n", valid());
+    let path = write("save_broken", &broken, 0o600);
+    let message = config::save_backup(&path, &backup_to("/x", true, 2))
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("`unknown_key`"), "{message}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    let path = write("save_readable", &valid(), 0o644);
+    let error = config::save_backup(&path, &backup_to("/x", true, 2)).unwrap_err();
+    assert!(
+        matches!(error, ConfigError::Permissions { .. }),
+        "{error:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), valid());
+    assert_eq!(setup::files(path.parent().unwrap()), ["config.toml"]);
+}

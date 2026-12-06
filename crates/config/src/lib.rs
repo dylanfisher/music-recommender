@@ -19,16 +19,24 @@
 //! | `[staging]` `dir` | with `[slskd]` | An absolute path: the staging root on the NAS. |
 //! | `[dumps]` `dir` | with `[dumps]` | An absolute path: the NAS folder that holds the Discogs dumps, read in place. |
 //! | `[dumps]` `monthly` | no | Whether `serve` fetches and imports each month's dumps; off when absent. |
+//! | `[backup]` `dir` | with `[backup]` | An absolute path: the folder the backups' sets are written to, as this Mac mounts it. |
+//! | `[backup]` `daily` | no | Whether `serve` backs up when the newest set is a day old; off when absent. |
+//! | `[backup]` `keep` | no | How many complete sets are kept, a whole number from 1; 7 when absent. |
 //!
 //! `[slskd]` and `[staging]` turn on the Soulseek downloads (docs/downloads.md, ADR 0007) and
-//! come together or not at all. `[dumps]` turns on the dumps commands (ADR 0022). Any other
-//! key is refused, so a misspelled key fails instead of being ignored.
+//! come together or not at all. `[dumps]` turns on the dumps commands (ADR 0022), and
+//! `[backup]` the backups (ADR 0039). Any other key is refused, so a misspelled key fails
+//! instead of being ignored.
+//!
+//! [`save_backup`] writes the `[backup]` table back, the one change this crate makes to the
+//! file, and [`backup`] reads it again, so `serve` sees a save without a restart.
 
 use std::fmt;
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// The keys this file accepts.
@@ -57,6 +65,14 @@ const STAGING_DIR: &str = "staging.dir";
 const DUMPS: &str = "dumps";
 const DUMPS_DIR: &str = "dumps.dir";
 const DUMPS_MONTHLY: &str = "dumps.monthly";
+const BACKUP: &str = "backup";
+const BACKUP_DIR: &str = "backup.dir";
+const BACKUP_DAILY: &str = "backup.daily";
+const BACKUP_KEEP: &str = "backup.keep";
+
+/// How many complete backup sets are kept when the file doesn't set `[backup] keep` (ADR
+/// 0039): a week of daily sets.
+pub const DEFAULT_BACKUP_KEEP: u32 = 7;
 
 /// The downloads' pacing when the file doesn't set it (docs/downloads.md, Downloading).
 const DEFAULT_STALL_MINUTES: u32 = 30;
@@ -87,6 +103,23 @@ pub struct Config {
     pub downloads: Option<Downloads>,
     /// The `[dumps]` table, or `None` when the dumps commands are off.
     pub dumps: Option<Dumps>,
+    /// The `[backup]` table, or `None` when the backups are off. This is the table as it
+    /// was when the file was read; `serve` reads it again with [`backup`] each time it uses
+    /// it.
+    pub backup: Option<Backup>,
+}
+
+/// The backups' settings, from the `[backup]` table (ADR 0039).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backup {
+    /// `backup.dir`: the folder each set is written to, as this Mac mounts it. It must be
+    /// absolute; whether it exists is checked when a backup runs, since the NAS may mount
+    /// after the service starts.
+    pub dir: PathBuf,
+    /// `backup.daily`: whether `serve` backs up when the newest set is a day old.
+    pub daily: bool,
+    /// `backup.keep`: how many complete sets are kept, from 1.
+    pub keep: u32,
 }
 
 /// The Discogs dumps' settings, from the `[dumps]` table.
@@ -187,6 +220,11 @@ pub enum ConfigError {
     Empty { path: PathBuf, key: &'static str },
     /// A path is relative, which would depend on where the service started.
     NotAbsolute { path: PathBuf, key: &'static str },
+    /// `backup` is in a form `save_backup` can't rewrite without guessing: dotted keys, an
+    /// inline table, a sub-table, or a header spelled another way.
+    NotEditable { path: PathBuf },
+    /// The new file couldn't be written or put in place. Holds the path that failed.
+    Write { path: PathBuf, error: io::Error },
 }
 
 impl fmt::Display for ConfigError {
@@ -257,6 +295,16 @@ impl fmt::Display for ConfigError {
             Self::NotAbsolute { path, key } => {
                 write!(f, "{}: `{key}` must be an absolute path", path.display())
             }
+            Self::NotEditable { path } => write!(
+                f,
+                "{}: `backup` isn't written in a form the service can change without \
+                 guessing; write it by hand as a [backup] table: a `[backup]` header line \
+                 and its keys under it",
+                path.display()
+            ),
+            Self::Write { path, error } => {
+                write!(f, "{}: can't be written: {error}", path.display())
+            }
         }
     }
 }
@@ -280,6 +328,11 @@ pub fn default_path() -> Result<PathBuf, ConfigError> {
 /// When the file can't be read, is readable or writable by group or others, isn't TOML,
 /// has a key it doesn't know, lacks a required key, or has a value of the wrong shape.
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
+    load_text(path, &read(path)?)
+}
+
+/// The text of the file at `path`, refused when group or others have a permission bit on it.
+fn read(path: &Path) -> Result<String, ConfigError> {
     let read = |error| ConfigError::Read {
         path: path.to_path_buf(),
         error,
@@ -291,10 +344,14 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
             mode: mode & 0o7777,
         });
     }
-    let text = fs::read_to_string(path).map_err(read)?;
+    fs::read_to_string(path).map_err(read)
+}
+
+/// `text` as TOML, its errors naming `path`.
+fn parse(path: &Path, text: &str) -> Result<toml::Table, ConfigError> {
     // toml's `Display` quotes the offending line, which could be the token's; its
     // `message` doesn't, so only that and a line number are kept.
-    let mut table: toml::Table = text.parse().map_err(|error: toml::de::Error| {
+    text.parse().map_err(|error: toml::de::Error| {
         let line = error
             .span()
             .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
@@ -303,11 +360,17 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
             line,
             message: error.message().to_string(),
         }
-    })?;
-    let file = File { path };
+    })
+}
+
+/// `load`'s checks on `text`, the contents of the file at `path`.
+fn load_text(path: &Path, text: &str) -> Result<Config, ConfigError> {
+    let mut table = parse(path, text)?;
+    let file = Checks { path };
     let slskd = file.take_table(&mut table, SLSKD)?;
     let staging = file.take_table(&mut table, STAGING)?;
     let dumps = file.take_table(&mut table, DUMPS)?;
+    let backup = file.take_table(&mut table, BACKUP)?;
     let discogs_token = file.take(&mut table, DISCOGS_TOKEN)?;
     let player_token = file.take(&mut table, PLAYER_TOKEN)?;
     let data_dir = file.take(&mut table, DATA_DIR)?;
@@ -370,15 +433,172 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         community_weight,
         downloads,
         dumps: dumps.map(|dumps| file.dumps(dumps)).transpose()?,
+        backup: backup.map(|backup| file.backup(backup)).transpose()?,
     })
 }
 
+/// The `[backup]` table of the config file at `path` as it is now, `None` when it has none.
+/// The whole file is read and checked, as `load` does it; `serve` calls this each time it
+/// uses the table, so a save takes effect without a restart.
+///
+/// # Errors
+///
+/// When `load` would fail on the file.
+pub fn backup(path: &Path) -> Result<Option<Backup>, ConfigError> {
+    Ok(load(path)?.backup)
+}
+
+/// One save at a time in this process, so two saves at once can't share the temporary file
+/// or undo each other's read.
+static SAVING: Mutex<()> = Mutex::new(());
+
+/// Writes `backup` as the `[backup]` table of the config file at `path`. Only that table's
+/// text changes: the lines of an existing `[backup]` table, from its header to the next
+/// header or the end, are removed, every other byte stays as it was, and the new table goes
+/// at the end. The new text passes `load`'s checks before it replaces the file, as a
+/// temporary file in the same folder, created owner-only (0600), synced and renamed over
+/// the old one, so the file is never readable by others or half written.
+///
+/// # Errors
+///
+/// When `load` refuses the file as it is or as it would be, when `backup` is in a form this
+/// can't rewrite without guessing ([`ConfigError::NotEditable`]), or when the new file can't
+/// be written or renamed. The file is unchanged on each of these but the last one possible,
+/// the folder's sync after the rename.
+pub fn save_backup(path: &Path, backup: &Backup) -> Result<(), ConfigError> {
+    let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = read(path)?;
+    load_text(path, &text)?;
+    let new = with_backup(path, &text, backup)?;
+    load_text(path, &new)?;
+    replace(path, &new)
+}
+
+/// `text` with its `[backup]` table's lines removed, if it has one, and `backup` written at
+/// the end. The result is parsed and must hold everything `text` held but `backup`, and the
+/// table written, so a form the line scan misreads is refused instead of saved.
+fn with_backup(path: &Path, text: &str, backup: &Backup) -> Result<String, ConfigError> {
+    let not_editable = || ConfigError::NotEditable {
+        path: path.to_path_buf(),
+    };
+    let mut old = parse(path, text)?;
+    let had = old.remove(BACKUP).is_some();
+    let mut kept = String::with_capacity(text.len());
+    let (mut inside, mut headers) = (false, 0);
+    for line in text.split_inclusive('\n') {
+        if is_header(line) {
+            inside = is_backup_header(line);
+            headers += usize::from(inside);
+        }
+        if !inside {
+            kept.push_str(line);
+        }
+    }
+    // Dotted keys or an inline table: `backup` is there without a header of its own.
+    if had && headers == 0 {
+        return Err(not_editable());
+    }
+    if !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push('\n');
+    }
+    if !kept.is_empty() && !kept.ends_with("\n\n") {
+        kept.push('\n');
+    }
+    let dir = backup.dir.to_str().ok_or(ConfigError::NotAString {
+        path: path.to_path_buf(),
+        key: BACKUP_DIR,
+    })?;
+    let table = format!(
+        "[backup]\ndir = {}\ndaily = {}\nkeep = {}\n",
+        toml::Value::String(dir.to_string()),
+        backup.daily,
+        backup.keep
+    );
+    kept.push_str(&table);
+    let mut new = parse(path, &kept).map_err(|_| not_editable())?;
+    let written = new.remove(BACKUP);
+    let mut expected = parse(path, &table)?;
+    if new != old || written != expected.remove(BACKUP) {
+        return Err(not_editable());
+    }
+    Ok(kept)
+}
+
+/// Whether `line` is a table header: its first character after spaces is `[`.
+fn is_header(line: &str) -> bool {
+    line.trim_start().starts_with('[')
+}
+
+/// Whether `line` is exactly `[backup]`, with spaces around it and a comment after it. Any
+/// other spelling of the header is left in place, and the check of the result refuses it.
+fn is_backup_header(line: &str) -> bool {
+    let code = line.split_once('#').map_or(line, |(code, _)| code);
+    code.trim() == "[backup]"
+}
+
+/// Puts `text` in place of the file at `path`: a temporary file beside it, owner-only,
+/// written, synced and renamed over it. The folder is synced after, so the rename survives
+/// a power cut.
+fn replace(path: &Path, text: &str) -> Result<(), ConfigError> {
+    let name = path
+        .file_name()
+        .map_or_else(|| "config".into(), |name| name.to_string_lossy());
+    let next = path.with_file_name(format!(".{name}.next"));
+    let failed = |at: &Path| {
+        let path = at.to_path_buf();
+        move |error| ConfigError::Write { path, error }
+    };
+    // Left by a save that stopped part way; it never replaced the file.
+    match fs::remove_file(&next) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(failed(&next)(error));
+        }
+        _ => {}
+    }
+    let written = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&next)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&next, path));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&next);
+        return Err(failed(path)(error));
+    }
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .map_err(failed(folder))
+}
+
 /// The checks on one file's values, each error naming the file.
-struct File<'a> {
+struct Checks<'a> {
     path: &'a Path,
 }
 
-impl File<'_> {
+impl Checks<'_> {
+    /// The `[backup]` table's settings.
+    fn backup(&self, mut table: toml::Table) -> Result<Backup, ConfigError> {
+        let dir = self.take(&mut table, BACKUP_DIR)?;
+        let daily = self.switch(&mut table, BACKUP_DAILY)?.unwrap_or(false);
+        let keep = self
+            .count(&mut table, BACKUP_KEEP)?
+            .unwrap_or(DEFAULT_BACKUP_KEEP);
+        self.no_more(&table, BACKUP)?;
+        Ok(Backup {
+            dir: self.absolute(self.required(dir, BACKUP_DIR)?, BACKUP_DIR)?,
+            daily,
+            keep,
+        })
+    }
+
     /// Removes `key` from `table`, a string or nothing. A key in a table is named in full,
     /// `slskd.url`, and looked up by its last part.
     fn take(
