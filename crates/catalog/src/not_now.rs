@@ -12,13 +12,13 @@ use crate::error::DatabaseError;
 use crate::sqlite::{self, Reading};
 
 /// The database's file name inside the data directory.
-const FILE_NAME: &str = "rediscover.sqlite";
+pub(crate) const FILE_NAME: &str = "rediscover.sqlite";
 
 /// The database's name in its errors.
-const NAME: &str = "rediscover";
+pub(crate) const NAME: &str = "rediscover";
 
 /// The lock file `open` holds while it checks, deletes and creates the database file.
-const OPEN_LOCK_FILE: &str = "rediscover.open.lock";
+pub(crate) const OPEN_LOCK_FILE: &str = "rediscover.open.lock";
 
 /// One row per album with a mark.
 const SCHEMA: &str = "

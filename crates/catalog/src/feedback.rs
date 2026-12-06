@@ -12,13 +12,13 @@ use crate::error::DatabaseError;
 use crate::sqlite::{self, Reading};
 
 /// The database's file name inside the data directory.
-const FILE_NAME: &str = "feedback.sqlite";
+pub(crate) const FILE_NAME: &str = "feedback.sqlite";
 
 /// The database's name in its errors.
-const NAME: &str = "feedback";
+pub(crate) const NAME: &str = "feedback";
 
 /// The lock file `open` holds while it checks, deletes and creates the database file.
-const OPEN_LOCK_FILE: &str = "feedback.open.lock";
+pub(crate) const OPEN_LOCK_FILE: &str = "feedback.open.lock";
 
 /// The most marks `list` returns at once. A mark is under 100 bytes of JSON, so a page stays
 /// under 50 KB.

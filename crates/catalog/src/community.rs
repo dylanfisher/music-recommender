@@ -19,10 +19,10 @@ use crate::error::DatabaseError;
 use crate::sqlite;
 
 /// The database's file name inside the data directory.
-const FILE_NAME: &str = "community.sqlite";
+pub(crate) const FILE_NAME: &str = "community.sqlite";
 
 /// The database's name in its errors.
-const NAME: &str = "community";
+pub(crate) const NAME: &str = "community";
 
 /// The lock file the process syncing holds, exclusively, so two syncs can't run at once.
 const SYNC_LOCK_FILE: &str = "sync.lock";
@@ -34,7 +34,7 @@ const SYNC_LOCK_FILE: &str = "sync.lock";
 const SYNC_RUNNING_FILE: &str = "sync.running";
 
 /// The lock file `open` holds while it checks, deletes and creates the database file.
-const OPEN_LOCK_FILE: &str = "community.open.lock";
+pub(crate) const OPEN_LOCK_FILE: &str = "community.open.lock";
 
 /// A value this old is fetched again, behind every release never fetched.
 pub const REFRESH_AFTER: Duration = Duration::from_hours(90 * 24);

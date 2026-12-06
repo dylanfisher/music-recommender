@@ -205,16 +205,7 @@ pub(crate) fn open_read_only(
     lock_timeout: Duration,
 ) -> Result<Reading<Connection>, OpenError> {
     require_dir(data_dir)?;
-    let lock_path = data_dir.join(spec.lock_file);
-    // No lock file means `open` has never run here, so no reset can be under way.
-    let lock = match File::open(&lock_path) {
-        Ok(lock) => Some(lock),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(OpenError::Io(error)),
-    };
-    if let Some(lock) = &lock {
-        wait_for(lock, File::try_lock_shared, &lock_path, lock_timeout)?;
-    }
+    let _lock = hold_shared(data_dir, spec.lock_file, lock_timeout)?;
     let path = data_dir.join(spec.file_name);
     if !path.try_exists().map_err(OpenError::Io)? {
         return Ok(Reading::Missing);
@@ -235,6 +226,66 @@ pub(crate) fn open_read_only(
         return Ok(Reading::OtherShape);
     }
     Ok(Reading::Open(connection))
+}
+
+/// The shared lock on `lock_file` in `data_dir`, which `open` holds exclusively while it
+/// checks, deletes and creates a file; `None` when there is no lock file, which means `open`
+/// has never run here, so no reset can be under way.
+fn hold_shared(
+    data_dir: &Path,
+    lock_file: &str,
+    lock_timeout: Duration,
+) -> Result<Option<File>, OpenError> {
+    let lock_path = data_dir.join(lock_file);
+    let lock = match File::open(&lock_path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(OpenError::Io(error)),
+    };
+    wait_for(&lock, File::try_lock_shared, &lock_path, lock_timeout)?;
+    Ok(Some(lock))
+}
+
+/// Copies the database `file_name` in `data_dir` to `to` with `VACUUM INTO`, one read
+/// transaction, so the copy is consistent while another connection writes in WAL. `to`
+/// must not exist. Returns false, copying nothing, when there is no file.
+///
+/// It opens the file read-only, as `open_read_only` does, holding `lock_file` shared while
+/// it opens and reads the schema, so it can't see the file between `open`'s delete and
+/// create. It lets go before the copy, which takes minutes on a large file, while `open`
+/// waits for the lock only `BUSY_TIMEOUT`; the open connection reads the file it opened
+/// even if a reset unlinks it. The file's shape isn't checked: whatever is there is copied.
+pub(crate) fn vacuum_into(
+    data_dir: &Path,
+    file_name: &str,
+    lock_file: &str,
+    to: &Path,
+    lock_timeout: Duration,
+) -> Result<bool, OpenError> {
+    require_dir(data_dir)?;
+    let lock = hold_shared(data_dir, lock_file, lock_timeout)?;
+    let path = data_dir.join(file_name);
+    if !path.try_exists().map_err(OpenError::Io)? {
+        return Ok(false);
+    }
+    let connection = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(OpenError::Sqlite)?;
+    connection
+        .busy_timeout(BUSY_TIMEOUT)
+        .map_err(OpenError::Sqlite)?;
+    // A read, so the file and its WAL are open before the lock goes.
+    objects(&connection).map_err(OpenError::Sqlite)?;
+    drop(lock);
+    let to = to
+        .to_str()
+        .ok_or_else(|| OpenError::Sqlite(rusqlite::Error::InvalidPath(to.to_path_buf())))?;
+    connection
+        .execute("VACUUM INTO ?1", [to])
+        .map_err(OpenError::Sqlite)?;
+    Ok(true)
 }
 
 /// Opens the file and sets the connection up.

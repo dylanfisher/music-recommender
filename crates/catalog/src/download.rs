@@ -20,13 +20,13 @@ use crate::error::DatabaseError;
 use crate::sqlite;
 
 /// The database's file name inside the data directory.
-const FILE_NAME: &str = "downloads.sqlite";
+pub(crate) const FILE_NAME: &str = "downloads.sqlite";
 
 /// The database's name in its errors.
-const NAME: &str = "downloads";
+pub(crate) const NAME: &str = "downloads";
 
 /// The lock file `open` holds while it checks, deletes and creates the database file.
-const OPEN_LOCK_FILE: &str = "downloads.open.lock";
+pub(crate) const OPEN_LOCK_FILE: &str = "downloads.open.lock";
 
 /// The lock file the one download runner holds.
 const RUNNER_LOCK_FILE: &str = "downloads.lock";
