@@ -822,33 +822,57 @@ save it (and have it all save the config)". Nothing backed the data directory up
 `community.sqlite` held 919,049 fetched replies, a month of requests, in one copy. Decisions go
 in ADR 0039 (the backup) and ADR 0040 (the page's forms).
 
-- [ ] **13.1 The config.** A `[backup]` table, off when absent: `dir` (absolute, required with
+- [x] **13.1 The config.** A `[backup]` table, off when absent: `dir` (absolute, required with
       the table), `daily` (off when absent) and `keep` (complete sets kept, 2 when absent).
       `config` reads it with the rest and can write it back: only the `[backup]` table's text
       changes, the file stays 0600 and is replaced by a rename. `serve` reads the table again
       at each use, so a save takes effect without a restart.
-- [ ] **13.2 The snapshot.** One set per backup, `backup-<UTC date and time>/` in `dir`, with
+- [x] **13.2 The snapshot.** One set per backup, `backup-<UTC date and time>/` in `dir`, with
       a gzip of each database that can't be rebuilt and exists: `community.sqlite`,
       `downloads.sqlite`, `feedback.sqlite`, `rediscover.sqlite`. Each is copied with
       `VACUUM INTO` to the data directory first (consistent while `serve` writes; SQLite
       doesn't write over SMB), then gzipped to the set's folder, which is renamed from
       `.partial` when every file is in it. Then all but the newest `keep` sets are deleted,
       and nothing else in the folder is touched.
-- [ ] **13.3 When.** A thread in `serve`: with `daily`, a backup when the newest complete set
+- [x] **13.3 When.** A thread in `serve`: with `daily`, a backup when the newest complete set
       is over 24 hours old; and whenever one is asked for. `music-recommender backup` runs one
       from the command line. One backup at a time, by a lock file.
-- [ ] **13.4 The status.** `features::status` gains the backup: on or off, the folder, the
+- [x] **13.4 The status.** `features::status` gains the backup: on or off, the folder, the
       newest set with its time and size, whether one runs, and the last failure. `sync status`
       prints it and the page shows it. `POST /v1/sync/status` keeps its shape: the player
       refuses a field it doesn't know.
-- [ ] **13.5 The page's forms.** `GET /status/backup` is a settings page that doesn't reload
+- [x] **13.5 The page's forms.** `GET /status/backup` is a settings page that doesn't reload
       itself; `POST /status/backup` saves it to the config and `POST /status/backup/run` asks
       for a backup now. Both are HTML forms from the page, sent without the bearer, and
       accepted only when the request's `Origin` names the host it was sent to.
-- [ ] **13.6 Docs.** `docs/api.md`'s status page, `recommendations.md`'s, the README (the
+- [x] **13.6 Docs.** `docs/api.md`'s status page, `recommendations.md`'s, the README (the
       keys, and restoring a set by hand), AGENTS.md's write boundary.
-- [ ] **Budget:** a backup of the real 10.9 GB `community.sqlite`, timed by the owner's first
-      run; on fixtures, a set of 100,000 replies.
+- [x] **Budget:** on fixtures (`cargo test --release -p features --test backup -- --ignored
+      budget --nocapture`): 100,000 replies of about 10.7 KB, a 1.24 GB `community.sqlite`,
+      backed up in 14.9 s to a 128 MB gzip (10.3%), about 83 MB/s of source. At that rate the
+      real 10.9 GB file takes about 2.2 minutes and needs about 11 GB free in `data_dir`
+      while it runs. The real run is the owner's checkpoint.
+
+Result (2026-12-05, `58b084d`, ADRs 0039 and 0040): a `[backup]` table (`dir`, `daily`,
+`keep`, 2 sets when absent, after the owner's "the main reason i want the backup is just so
+its not on the same machine") that `config` reads and writes back, changing only that table's
+lines; `music-recommender backup` and a thread in `serve` that write `backup-<UTC time>/` sets
+of gzipped `VACUUM INTO` copies and prune to `keep`; the status in `sync status` and on the
+page; `GET /status/backup`, `POST /status/backup` and `POST /status/backup/run`.
+`POST /v1/sync/status` is unchanged. The review found the forms' `Origin` check passing a
+DNS-rebound name, and six smaller faults: pruning could delete the set just written after the
+clock stepped back, a complete backup read as failed when the old failure record stayed, a
+save dropped the comments above the next table and replaced a symlinked config with a file, a
+refused form hid a config that couldn't be read, and each request left a sleeping thread. All
+fixed with tests in `d563b13`..`8ebbdb6`; the forms now also need a `Host` that is an IP
+address, `localhost`, a `.local` name or a name without a dot. The re-review found nothing
+above a nit. Deferred: the page reads the backup folder on the NAS in the request's thread, as
+the dumps' section does; a stale failure record that can't be removed is logged as a note,
+not an error; a clock stepped forward can delay a wake by up to an hour; two tests in
+`crates/features/tests/backup.rs` wait 100 ms of real time to show that no sleeper starts,
+against principle 9; `/simplify` was not run. Cost: one Opus builder 357k tokens (183 tool
+calls, 31 min), one Opus fix round 171k (17 min), two Sonnet reviews 209k.
+
 - [ ] **Checkpoint (owner):** reinstall the agent, set the folder on the page, press "Back up
       now", and see the set on the NAS.
 
@@ -859,14 +883,21 @@ recommender, using shadcn components https://ui.shadcn.com/docs/components (we d
 react, but i want the consistent component look and minimal aesthetic)". The pages are
 `GET /status` and phase 13's `GET /status/backup`. Decisions go in ADR 0041.
 
-- [ ] **14.1 One stylesheet and shell.** The look of shadcn's components in hand-written CSS,
+- [x] **14.1 One stylesheet and shell.** The look of shadcn's components in hand-written CSS,
       inline in each page, no JavaScript and nothing fetched: its neutral palette, radius and
       type scale, light and dark by the browser's setting. One function writes the document
       for both pages.
-- [ ] **14.2 The status page.** Each section a card; states as badges; the counts and queues
+- [x] **14.2 The status page.** Each section a card; states as badges; the counts and queues
       as tables; errors as alerts; the same facts as before, none dropped.
-- [ ] **14.3 The settings page.** The form in the same components: label, input, checkbox,
+- [x] **14.3 The settings page.** The form in the same components: label, input, checkbox,
       buttons, and the refusal as an alert.
+Result (2026-12-05, `1030a6f`, ADR 0041): `crates/api/src/page.css`, about 7 KB written by
+hand to shadcn's neutral theme and compiled into the binary, and `api::page`, which writes
+the shell, the tabs and the shared card, badge and alert for both pages. Checked in headless
+Chrome in light, dark and a 500 px window, from pages the server's tests rendered; not yet
+seen in Safari on mbp2015. The review found `color-mix()`, which macOS 12's Safari doesn't
+read; fixed with a test. Built by the orchestrator, without a builder.
+
 - [ ] **Checkpoint (owner):** open both pages from each Mac, in light and dark.
 
 ## Waiting on the owner
@@ -878,3 +909,9 @@ react, but i want the consistent component look and minimal aesthetic)". The pag
   `recommend`) and give the verdict phase 1 deferred; reinstall the agent first
   (`scripts/agent install`) so `serve` runs the scores.
 - **Phase 6 checkpoint:** the scrape is days of requests, so the owner starts it.
+- **Phase 13 checkpoint:** reinstall the agent (`scripts/agent install`), open
+  `/status/backup`, set the folder, press "Back up now" and see the set on the NAS; note the
+  time and the free space the first 10.9 GB backup takes. The forms answer 403 when the page
+  is opened at a dotted name that isn't `.local`, such as a Tailscale name: say if one is
+  needed.
+- **Phase 14 checkpoint:** open both pages from each Mac, in light and dark.
