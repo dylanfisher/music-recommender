@@ -2,6 +2,17 @@
 //! `1999`), and the year and month a dump set is dated in; and a time in seconds since the
 //! Unix epoch as a UTC date and time, and back.
 
+/// The year of `released`: its first four digits, `None` when they aren't digits or are
+/// all zero.
+#[must_use]
+pub fn year(released: &str) -> Option<u16> {
+    let digits = released.get(..4)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|&year| year != 0)
+}
+
 /// The seconds in a day; UTC as Unix time counts it has no leap seconds.
 const DAY: i64 = 86_400;
 
@@ -89,17 +100,6 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     // from 0 to 11, `month` from 1 to 12 and `day` from 1 to 31: they always fit.
     let fit = |value: i64| u32::try_from(value).expect("civil_from_days gives parts that fit");
     (year, fit(month), fit(day))
-}
-
-/// The year of `released`: its first four digits, `None` when they aren't digits or are
-/// all zero.
-#[must_use]
-pub fn year(released: &str) -> Option<u16> {
-    let digits = released.get(..4)?;
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok().filter(|&year| year != 0)
 }
 
 /// The year and month (1 to 12), in UTC, of a time in seconds since the Unix epoch: which
