@@ -695,6 +695,43 @@ fn saving_the_backup_keeps_the_comments_around_the_table_and_drops_those_in_it()
 }
 
 #[test]
+fn saving_the_backup_through_a_symlink_writes_the_file_it_points_at() {
+    let real = write("save_symlink", &valid(), 0o600);
+    let dir = real.parent().unwrap();
+    let linked = dir.join("linked");
+    fs::create_dir(&linked).unwrap();
+    let link = linked.join("config.toml");
+    std::os::unix::fs::symlink("../config.toml", &link).unwrap();
+    config::save_backup(&link, &backup_to("/Volumes/NAS/backups", true, 3)).unwrap();
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(&real).unwrap(),
+        format!(
+            "{}\n[backup]\ndir = \"/Volumes/NAS/backups\"\ndaily = true\nkeep = 3\n",
+            valid()
+        )
+    );
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(setup::files(&linked), ["config.toml"]);
+    assert_eq!(setup::files(dir), ["config.toml", "linked"]);
+    // `load` checks the mode of the file the link points at.
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
+    let error = config::load(&link).unwrap_err();
+    assert!(
+        matches!(error, ConfigError::Permissions { mode: 0o644, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn saving_the_backup_escapes_the_folder_as_a_toml_string() {
     let path = write("save_escaped", &valid(), 0o600);
     let dir = "/Volumes/NAS/a \"quoted\" \\ folder\u{e9}\ttab";

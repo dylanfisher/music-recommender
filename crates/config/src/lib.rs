@@ -563,12 +563,15 @@ fn is_backup_header(line: &str) -> bool {
 
 /// Puts `text` in place of the file at `path`: a temporary file beside it, owner-only,
 /// written, synced and renamed over it. The folder is synced after, so the rename survives
-/// a power cut.
+/// a power cut. A symlink is followed first and the file it points at replaced, so the link
+/// stays a link.
 fn replace(path: &Path, text: &str) -> Result<(), ConfigError> {
     let failed = |at: &Path| {
         let path = at.to_path_buf();
         move |error| ConfigError::Write { path, error }
     };
+    let resolved = fs::canonicalize(path).map_err(failed(path))?;
+    let path = resolved.as_path();
     // `read` read the file, so it has a name.
     let name = path.file_name().ok_or_else(|| {
         failed(path)(io::Error::new(

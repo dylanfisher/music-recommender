@@ -45,7 +45,8 @@ in [ADR 0040](0040-status-page-forms.md).
   must hold everything the old file held but `backup`, and the table written, so a misread
   can't be saved. It passes `load`'s checks, then replaces the file as a temporary file in
   the same folder created with mode 0600, synced and renamed over it, and the folder is
-  synced. The file is never readable by others or half written. Saves in one process take
+  synced. A config path that is a symlink is resolved first, and the file it points at is
+  replaced in its own folder, so the link stays a link. The file is never readable by others or half written. Saves in one process take
   turns. No error carries a value from the file.
 - **What a set holds.** A gzip of each database in the data directory that can't be rebuilt:
   `community.sqlite` (the fetched replies), `downloads.sqlite` (the jobs and the ledger of
