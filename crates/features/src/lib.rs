@@ -3,6 +3,7 @@
 
 pub(crate) mod artist;
 pub(crate) mod asked;
+pub mod backup;
 pub mod candidate;
 pub mod clock;
 pub mod community;

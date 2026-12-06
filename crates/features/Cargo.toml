@@ -9,10 +9,12 @@ catalog = { path = "../catalog" }
 config = { path = "../config" }
 primitives = { path = "../primitives" }
 sources = { path = "../sources" }
+# The backups gzip their copies, as the sources crate gunzips the dumps (ADR 0039).
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-# The import tests read the catalog they built.
+# The import tests read the catalog they built, and the backup tests the copies they wrote.
 [dev-dependencies]
 rusqlite.workspace = true
 
