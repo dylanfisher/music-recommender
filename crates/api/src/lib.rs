@@ -30,6 +30,7 @@ mod community;
 pub mod downloads;
 mod feedback;
 mod form;
+mod page;
 mod profile;
 mod recommendations;
 mod rediscover;

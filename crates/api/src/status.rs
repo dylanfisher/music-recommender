@@ -1,19 +1,18 @@
 //! `GET /status`: the owner's status page, HTML for a browser on the LAN, open without a
 //! sign-in (ADR 0031). It shows `features::status`, the numbers
-//! `sync status` prints, one section for each part of the service, the scores included.
+//! `sync status` prints, one card for each part of the service, the scores and the backups
+//! included, in the look `page` gives every page (ADR 0041).
 
 use config::Config;
 use features::clock::Clock;
 use features::status::{self, RequestKind, Status, Tier};
 
 use crate::backup;
+use crate::page::{self, Badge, Tab, escape, item};
 use crate::reply::Reply;
 
 /// The page's path.
 pub(crate) const PATH: &str = "/status";
-
-/// How often the page reloads itself, in seconds.
-const REFRESH_SECONDS: u32 = 30;
 
 /// Answers `GET /status` with the page.
 pub(crate) fn answer(config: &Config, clock: &dyn Clock) -> Reply {
@@ -21,119 +20,141 @@ pub(crate) fn answer(config: &Config, clock: &dyn Clock) -> Reply {
         Ok(status) => (200, sections(&status)),
         Err(error) => (
             500,
-            format!(
-                "<p>The status couldn't be read: {}</p>\n",
-                escape(&error.to_string())
-            ),
+            page::alert("The status couldn't be read", &error.to_string()),
         ),
     };
-    Reply::html(code, vec![], document(&body, true))
+    Reply::html(code, vec![], page::document(Tab::Status, &body))
 }
 
-/// A whole page around `body`, reloading every `REFRESH_SECONDS` when `reload` is set. A
-/// page with a form to fill in doesn't reload, which would wipe what was typed.
-pub(crate) fn document(body: &str, reload: bool) -> String {
-    let refresh = if reload {
-        format!("<meta http-equiv=\"refresh\" content=\"{REFRESH_SECONDS}\">\n")
-    } else {
-        String::new()
-    };
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         {refresh}\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>music-recommender</title>\n<style>\n\
-         body {{ font: 15px/1.5 -apple-system, sans-serif; margin: 1.5em; max-width: 48em; }}\n\
-         table {{ border-collapse: collapse; }}\n\
-         th, td {{ padding: 0.2em 1em 0.2em 0; text-align: left; }}\n\
-         td {{ font-variant-numeric: tabular-nums; }}\n\
-         dt {{ font-weight: bold; }}\n\
-         </style>\n</head>\n<body>\n<h1>music-recommender</h1>\n{body}</body>\n</html>\n"
-    )
-}
-
-/// One section for each part of the service, written as HTML.
+/// One card for each part of the service, written as HTML.
 fn sections(status: &Status) -> String {
     community_sync(status) + &dumps(status) + &scores(status) + &backups(status)
 }
 
-/// The backups' section (ADR 0039): when they run, the folder and how many sets are kept,
+/// A definition list of `items`, each already a `<dt>`/`<dd>` pair.
+fn list(items: &str) -> String {
+    ["<dl>\n", items, "</dl>\n"].concat()
+}
+
+/// A part of a card under a rule, with `heading` over `body` when it has one.
+fn part(heading: &str, body: &str) -> String {
+    let heading = if heading.is_empty() {
+        String::new()
+    } else {
+        format!("<h3>{heading}</h3>\n")
+    };
+    format!("<div class=\"card-part\">\n{heading}{body}</div>\n")
+}
+
+/// A table of `rows` under `head`, a header row or nothing, in a box that scrolls sideways
+/// on a narrow screen.
+fn table(head: &str, rows: &str) -> String {
+    let head = if head.is_empty() {
+        String::new()
+    } else {
+        format!("<thead>{head}</thead>\n")
+    };
+    format!("<div class=\"table\"><table>\n{head}<tbody>\n{rows}</tbody>\n</table></div>\n")
+}
+
+/// The backups' card (ADR 0039): when they run, the folder and how many sets are kept,
 /// the newest set, whether one runs and the last failure; a link to the settings page and
 /// the "Back up now" button (ADR 0040).
 fn backups(status: &Status) -> String {
     let state = &status.backup;
-    let mut html = String::from("<section id=\"backups\">\n<h2>Backups</h2>\n<dl>\n");
-    match &state.settings {
+    let mut items = String::new();
+    let look = match &state.settings {
         Err(error) => {
-            html += &item(
-                "Backups",
+            items += &item(
+                Tab::Backups.name(),
                 &format!("the config can't be read: {}", escape(error)),
             );
+            Badge::Failed
         }
-        Ok(None) => html += &item("Backups", "off: the config has no [backup] table"),
+        Ok(None) => {
+            items += &item(Tab::Backups.name(), "off: the config has no [backup] table");
+            Badge::Quiet
+        }
         Ok(Some(settings)) => {
-            html += &item("Backups", state.mode_words());
-            html += &item("Folder", &escape(&settings.dir.display().to_string()));
-            html += &item("Sets kept", &settings.keep.to_string());
+            items += &item("Folder", &escape(&settings.dir.display().to_string()));
+            items += &item("Sets kept", &settings.keep.to_string());
+            if settings.daily {
+                Badge::On
+            } else {
+                Badge::Quiet
+            }
         }
-    }
+    };
     if let Some(newest) = status.backup_newest_words() {
-        html += &item("Newest set", &escape(&newest));
+        items += &item("Newest set", &escape(&newest));
     }
-    html += &item("Running", &escape(&state.running_words()));
-    html += &item("Last failure", &escape(&status.backup_failure_words()));
-    html += &[
-        "</dl>\n<p><a href=\"",
+    items += &item("Running", &escape(&state.running_words()));
+    items += &item("Last failure", &escape(&status.backup_failure_words()));
+    let actions = [
+        &page::badge(look, state.mode_words()),
+        "<a class=\"button button-outline button-sm\" href=\"",
         backup::PATH,
-        "\">Backup settings</a></p>\n<form method=\"post\" action=\"",
+        "\">Settings</a><form method=\"post\" action=\"",
         backup::RUN_PATH,
-        "\"><button type=\"submit\">Back up now</button></form>\n</section>\n",
+        "\"><button class=\"button button-sm\" type=\"submit\">Back up now</button></form>",
     ]
     .concat();
-    html
+    page::card(
+        "backups",
+        Tab::Backups.name(),
+        "Gzipped copies of the databases that can't be rebuilt.",
+        &actions,
+        &list(&items),
+    )
 }
 
-/// The scores' section: the list in use and whether a rebuild runs.
+/// The scores' card: the list in use and whether a rebuild runs.
 fn scores(status: &Status) -> String {
-    let mut html = String::from("<section id=\"scores\">\n<h2>Scores</h2>\n<dl>\n");
-    html += &item("List", &escape(&status.scores_words()));
-    html += &item("Rebuilding", &escape(&status.scores.running_words()));
-    html += "</dl>\n</section>\n";
-    html
+    let items = item("List", &escape(&status.scores_words()))
+        + &item("Rebuilding", &escape(&status.scores.running_words()));
+    page::card(
+        "scores",
+        "Scores",
+        "The library's recommendation list.",
+        "",
+        &list(&items),
+    )
 }
 
-/// One `<dt>`/`<dd>` pair of a definition list.
-pub(crate) fn item(name: &str, value: &str) -> String {
-    format!("<dt>{name}</dt><dd>{value}</dd>\n")
-}
-
-/// The community sync's section.
+/// The community sync's card.
 fn community_sync(status: &Status) -> String {
     let sync = &status.sync;
     let p = &sync.progress;
-    let yes = |flag| if flag { "yes" } else { "no" };
-    let mut html = String::from("<section id=\"community-sync\">\n<h2>Community sync</h2>\n<dl>\n");
-    html += &item("Paused", yes(p.paused));
-    html += &item("Running", yes(sync.running));
+    let mut actions = String::new();
+    if p.paused {
+        actions += &page::badge(Badge::Quiet, "Paused");
+    }
+    actions += &if sync.running {
+        page::badge(Badge::On, "Running")
+    } else {
+        page::badge(Badge::Quiet, "Not running")
+    };
+    let mut html = String::new();
+    let mut items = String::new();
     if sync.other_shape {
-        html += &item("Database", &escape(status::OTHER_SHAPE));
+        items += &item("Database", &escape(status::OTHER_SHAPE));
     }
     if let Some(since) = p.yielding_since {
-        html += &item(
+        items += &item(
             "Yielding to another client",
             &format!("for {}", status.ago(since)),
         );
     }
-    html += &item("Requests in the last hour", &sync.requests.to_string());
-    let last_error = match &p.last_error {
-        Some((at, message)) => format!("{} ago: {}", status.ago(*at), escape(message)),
-        None => "none".to_string(),
-    };
-    html += &item("Last error", &last_error);
-    html += &item("Time left", &sync.time_left());
-    html += "</dl>\n<table>\n<tr><th></th><th>Queued</th><th>With values</th><th>Failed</th>\
-             <th>Gone</th><th>Due for refresh</th></tr>\n";
-    html += &[
+    items += &item("Requests in the last hour", &sync.requests.to_string());
+    match &p.last_error {
+        Some((at, message)) => {
+            html += &page::alert(&format!("Last error, {} ago", status.ago(*at)), message);
+        }
+        None => items += &item("Last error", "none"),
+    }
+    items += &item("Time left", &sync.time_left());
+    html += &list(&items);
+    let rows = [
         ("Library", p.library),
         ("Candidates", p.candidates),
         ("Lists", p.lists),
@@ -145,33 +166,46 @@ fn community_sync(status: &Status) -> String {
         )
     })
     .concat();
-    html += "</table>\n";
+    html += &part(
+        "",
+        &table(
+            "<tr><th></th><th>Queued</th><th>With values</th><th>Failed</th>\
+             <th>Gone</th><th>Due for refresh</th></tr>",
+            &rows,
+        ),
+    );
     html += &queue(status);
     if !p.failures.is_empty() {
-        html += "<h3>Failed releases, newest first</h3>\n<ul>\n";
+        let mut rows = String::from("<ul class=\"rows\">\n");
         for (release_id, error) in &p.failures {
-            html += &[
-                "<li>release ",
+            rows += &[
+                "<li><span>release ",
                 &release_id.to_string(),
-                ": ",
+                "</span><span class=\"meta\">",
                 &escape(error),
-                "</li>\n",
+                "</span></li>\n",
             ]
             .concat();
         }
-        html += "</ul>\n";
+        rows += "</ul>\n";
+        html += &part("Failed releases, newest first", &rows);
     }
-    html += "</section>\n";
-    html
+    page::card(
+        "community-sync",
+        "Community sync",
+        "Ratings, owners and wants fetched from the Discogs API.",
+        &actions,
+        &html,
+    )
 }
 
-/// The queue's part of the sync's section: what is waiting in each tier, the requests the
+/// The queue's parts of the sync's card: what is waiting in each tier, the requests the
 /// sync sends next, and the ones it fetched last.
 fn queue(status: &Status) -> String {
     let queue = &status.sync.queue;
-    let mut html = String::from("<h3>Waiting, by tier</h3>\n<table>\n");
+    let mut rows = String::new();
     for (tier, count) in &queue.tiers {
-        html += &[
+        rows += &[
             "<tr><th>",
             tier.name(),
             "</th><td>",
@@ -180,11 +214,13 @@ fn queue(status: &Status) -> String {
         ]
         .concat();
     }
-    html += "</table>\n<h3>Next up</h3>\n";
-    if queue.next.is_empty() {
-        html += "<p>Nothing never fetched is due; the sync refreshes the oldest values.</p>\n";
+    let mut html = part("Waiting, by tier", &table("", &rows));
+    let next = if queue.next.is_empty() {
+        "<p class=\"muted\">Nothing never fetched is due; the sync refreshes the oldest \
+         values.</p>\n"
+            .to_string()
     } else {
-        html += "<ol>\n";
+        let mut rows = String::from("<ol class=\"rows\">\n");
         for (request, tier, priority) in &queue.next {
             let why = match tier {
                 Tier::Library => String::new(),
@@ -199,12 +235,21 @@ fn queue(status: &Status) -> String {
                 ),
                 _ => format!(", priority {priority:.3}"),
             };
-            html += &["<li>", &link(*request), " (", tier.name(), &why, ")</li>\n"].concat();
+            rows += &[
+                "<li><span>",
+                &link(*request),
+                "</span><span class=\"meta\">",
+                tier.name(),
+                &why,
+                "</span></li>\n",
+            ]
+            .concat();
         }
-        html += "</ol>\n";
-    }
+        rows + "</ol>\n"
+    };
+    html += &part("Next up", &next);
     if !queue.recent.is_empty() {
-        html += "<h3>Fetched last</h3>\n<ul>\n";
+        let mut rows = String::from("<ul class=\"rows\">\n");
         for fetched in &queue.recent {
             let title = fetched
                 .title
@@ -213,27 +258,27 @@ fn queue(status: &Status) -> String {
             let values = fetched
                 .values
                 .map_or_else(String::new, |(average, count, have)| {
-                    format!(", rated {average:.2} by {count}, {have} own it")
+                    format!("rated {average:.2} by {count}, {have} own it, ")
                 });
-            let error = fetched
-                .error
-                .as_ref()
-                .map_or_else(String::new, |error| [", failed: ", &escape(error)].concat());
-            html += &[
-                "<li>",
+            let error = fetched.error.as_ref().map_or_else(String::new, |error| {
+                ["failed: ", &escape(error), ", "].concat()
+            });
+            rows += &[
+                "<li><span>",
                 &link(fetched.request),
                 &title,
+                "</span><span class=\"meta\">",
                 &values,
                 &error,
-                " (",
                 fetched.tier.name(),
                 ", ",
                 &status.ago(fetched.at),
-                " ago)</li>\n",
+                " ago</span></li>\n",
             ]
             .concat();
         }
-        html += "</ul>\n";
+        rows += "</ul>\n";
+        html += &part("Fetched last", &rows);
     }
     html
 }
@@ -252,76 +297,51 @@ fn link(request: status::Request) -> String {
     )
 }
 
-/// The dumps' and the import's section: the folder and its newest complete set, whether an
+/// The dumps' and the import's card: the folder and its newest complete set, whether an
 /// import runs, the catalog in use, a build in progress, and each dump's records.
 fn dumps(status: &Status) -> String {
     let dumps = &status.dumps;
-    let mut html = String::from("<section id=\"dumps\">\n<h2>Dumps and import</h2>\n<dl>\n");
+    let mut items = String::new();
     match &dumps.dir {
-        None => html += &item("Dumps folder", "off: the config has no [dumps] table"),
+        None => items += &item("Dumps folder", "off: the config has no [dumps] table"),
         Some(dir) => {
-            html += &item("Dumps folder", &escape(&dir.display().to_string()));
+            items += &item("Dumps folder", &escape(&dir.display().to_string()));
             let newest = match &dumps.newest_set {
                 Ok(Some(date)) => escape(date),
                 Ok(None) => "none".to_string(),
                 Err(error) => format!("the folder can't be read: {}", escape(error)),
             };
-            html += &item("Newest complete set", &newest);
+            items += &item("Newest complete set", &newest);
         }
     }
-    html += &item("Fetch or import running", &escape(&dumps.running_words()));
-    html += &item("Catalog", &escape(&status.catalog_words()));
+    items += &item("Fetch or import running", &escape(&dumps.running_words()));
+    items += &item("Catalog", &escape(&status.catalog_words()));
     if let Some(build) = status.build_words() {
-        html += &item("Build", &escape(&build));
+        items += &item("Build", &escape(&build));
     }
-    html += "</dl>\n";
+    let mut html = list(&items);
     let rows = dumps.rows();
     if !rows.is_empty() {
-        html += "<table>\n<tr><th>Dump</th><th>Records</th></tr>\n";
-        for row in rows {
-            html += &[
-                "<tr><th>",
-                row.dump,
-                "</th><td>",
-                &row.counts(),
-                "</td></tr>\n",
-            ]
-            .concat();
-        }
-        html += "</table>\n";
+        let rows: String = rows
+            .iter()
+            .map(|row| {
+                [
+                    "<tr><th>",
+                    row.dump,
+                    "</th><td>",
+                    &row.counts(),
+                    "</td></tr>\n",
+                ]
+                .concat()
+            })
+            .collect();
+        html += &part("", &table("<tr><th>Dump</th><th>Records</th></tr>", &rows));
     }
-    html += "</section>\n";
-    html
-}
-
-/// `text` with the characters HTML gives a meaning to written as references, so text
-/// from outside (Discogs, the database, an error) shows as text in an element or an
-/// attribute.
-pub(crate) fn escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            c => escaped.push(c),
-        }
-    }
-    escaped
-}
-
-#[cfg(test)]
-mod tests {
-    use super::escape;
-
-    #[test]
-    fn escapes_the_characters_html_reads() {
-        assert_eq!(
-            escape(r#"<a href="x" title='y'>&amp;</a>"#),
-            "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;amp;&lt;/a&gt;"
-        );
-        assert_eq!(escape("plain text, café"), "plain text, café");
-    }
+    page::card(
+        "dumps",
+        "Dumps and import",
+        "The monthly Discogs dumps and the catalog built from them.",
+        "",
+        &html,
+    )
 }

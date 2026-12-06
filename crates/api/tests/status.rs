@@ -86,6 +86,33 @@ fn opens_without_a_sign_in_whatever_the_browser_sends() {
 }
 
 #[test]
+fn shows_the_syncs_state_as_badges_and_its_last_error_as_an_alert() {
+    let (addr, config) = start("badges");
+    let page = fetch(addr, &get_with("/status", &[]));
+    assert!(
+        page.body.contains("<dt>Last error</dt><dd>none</dd>"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Paused"), "{}", page.body);
+    assert!(!page.body.contains("class=\"alert"), "{}", page.body);
+    let mut db = Community::open(&config.data_dir).unwrap();
+    db.set_paused(true).unwrap();
+    db.record_error("Discogs answered 502", START - 120)
+        .unwrap();
+    let page = fetch(addr, &get_with("/status", &[]));
+    for html in [
+        "<span class=\"badge badge-secondary\">Paused</span>\
+         <span class=\"badge badge-secondary\">Not running</span>",
+        "<div class=\"alert alert-destructive\"><strong>Last error, 2 min ago</strong>\
+         <p>Discogs answered 502</p></div>",
+    ] {
+        assert!(page.body.contains(html), "{html}\n{}", page.body);
+    }
+    assert!(!page.body.contains("<dt>Last error</dt>"), "{}", page.body);
+}
+
+#[test]
 fn escapes_text_from_the_database() {
     let (addr, config) = start("escaped");
     fixture(&config);
@@ -127,8 +154,7 @@ fn shows_the_counts_the_status_reads() {
         page.body
     );
     for line in [
-        "<dt>Paused</dt><dd>no</dd>".to_string(),
-        "<dt>Running</dt><dd>no</dd>".to_string(),
+        "<span class=\"badge badge-secondary\">Not running</span>".to_string(),
         format!(
             "<dt>Requests in the last hour</dt><dd>{}</dd>",
             status.sync.requests
@@ -149,7 +175,8 @@ fn shows_the_yield_while_a_sync_holds_the_lock() {
     let _lock = Community::lock(&config.data_dir).unwrap();
     let page = fetch(addr, &get_with("/status", &[]));
     assert!(
-        page.body.contains("<dt>Running</dt><dd>yes</dd>")
+        page.body
+            .contains("<span class=\"badge badge-on\">Running</span>")
             && page
                 .body
                 .contains("<dt>Yielding to another client</dt><dd>for 5 min</dd>"),
@@ -299,8 +326,8 @@ fn shows_the_catalog_and_each_dumps_counts() {
     let page = fetch(addr, &get_with("/status", &[]));
     assert_eq!(page.status, 200, "{page:?}");
     assert!(
-        page.body
-            .contains("<section id=\"dumps\">\n<h2>Dumps and import</h2>"),
+        page.body.contains("<section class=\"card\" id=\"dumps\">")
+            && page.body.contains("<h2>Dumps and import</h2>"),
         "{}",
         page.body
     );
@@ -325,7 +352,8 @@ fn shows_the_scores_in_use() {
     let page = fetch(addr, &get_with("/status", &[]));
     assert!(
         page.body.contains(
-            "<section id=\"scores\">\n<h2>Scores</h2>\n<dl>\n<dt>List</dt><dd>none yet</dd>"
+            "<h2>Scores</h2><p>The library's recommendation list.</p></div>\n\
+             <div class=\"card-actions\"></div>\n</div>\n<dl>\n<dt>List</dt><dd>none yet</dd>"
         ),
         "{}",
         page.body
@@ -385,7 +413,8 @@ fn a_catalog_that_cant_be_read_is_shown_and_the_page_still_answers() {
     let page = fetch(addr, &get_with("/status", &[]));
     assert_eq!(page.status, 200, "{page:?}");
     assert!(
-        page.body.contains("<section id=\"community-sync\">"),
+        page.body
+            .contains("<section class=\"card\" id=\"community-sync\">"),
         "{}",
         page.body
     );
@@ -417,12 +446,12 @@ fn shows_each_tier_what_is_next_and_what_was_fetched_last() {
     }
     let next = |id: u64| {
         page.find(&format!(
-            "<li><a href=\"https://www.discogs.com/release/{id}\">"
+            "<li><span><a href=\"https://www.discogs.com/release/{id}\">"
         ))
         .unwrap_or_else(|| panic!("release {id} isn't next\n{page}"))
     };
     assert!(next(2) < next(20) && next(20) < next(30), "{page}");
     let fetched = "<a href=\"https://www.discogs.com/release/1\">release 1</a>: &lt;Band&gt; \
-                   – Album, rated 3.50 by 4, 10 own it (library, ";
+                   – Album</span><span class=\"meta\">rated 3.50 by 4, 10 own it, library, ";
     assert!(page.contains(fetched), "{page}");
 }

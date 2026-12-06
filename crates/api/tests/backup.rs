@@ -106,10 +106,14 @@ fn the_status_page_shows_the_backups_a_link_to_the_settings_and_the_button() {
     assert_eq!(page.status, 200, "{page:?}");
     let body = &page.body;
     assert!(
-        body.contains("<section id=\"backups\">\n<h2>Backups</h2>"),
+        body.contains("<section class=\"card\" id=\"backups\">")
+            && body.contains("<h2>Backups</h2>"),
         "{body}"
     );
-    assert!(body.contains("<dt>Backups</dt><dd>daily</dd>"), "{body}");
+    assert!(
+        body.contains("<span class=\"badge badge-on\">Daily</span>"),
+        "{body}"
+    );
     assert!(
         body.contains(&format!("<dt>Folder</dt><dd>{}</dd>", server.nas.display())),
         "{body}"
@@ -124,11 +128,14 @@ fn the_status_page_shows_the_backups_a_link_to_the_settings_and_the_button() {
         body.contains("<dt>Last failure</dt><dd>none</dd>"),
         "{body}"
     );
-    assert!(body.contains("<a href=\"/status/backup\">"), "{body}");
+    assert!(
+        body.contains("<a class=\"button button-outline button-sm\" href=\"/status/backup\">"),
+        "{body}"
+    );
     assert!(
         body.contains(
-            "<form method=\"post\" action=\"/status/backup/run\"><button type=\"submit\">\
-             Back up now</button></form>"
+            "<form method=\"post\" action=\"/status/backup/run\">\
+             <button class=\"button button-sm\" type=\"submit\">Back up now</button></form>"
         ),
         "{body}"
     );
@@ -155,7 +162,7 @@ fn the_settings_page_shows_the_table_in_a_form_that_doesnt_reload() {
     let body = &page.body;
     assert!(!body.contains("http-equiv=\"refresh\""), "{body}");
     assert!(
-        body.contains("<form method=\"post\" action=\"/status/backup\">"),
+        body.contains("<form method=\"post\" action=\"/status/backup\" class=\"fields\">"),
         "{body}"
     );
     assert!(
@@ -240,7 +247,7 @@ fn a_refused_save_shows_the_form_again_with_what_was_sent() {
     ] {
         let page = server.save(&body);
         assert_eq!(page.status, 400, "{body}: {page:?}");
-        assert!(page.body.contains("<strong>Not saved:</strong>"), "{body}");
+        assert!(page.body.contains("<strong>Not saved</strong>"), "{body}");
         assert!(page.body.contains(says), "{body}: {}", page.body);
         assert!(
             page.body.contains(&format!("name=\"dir\" value=\"{dir}\"")),
@@ -271,10 +278,10 @@ fn a_refused_form_shows_a_config_that_can_t_be_read() {
     for body in ["dir=%zz&keep=2", "dir=%2F&keep=2&x=1"] {
         let page = server.save(body);
         assert_eq!(page.status, 400, "{body}: {page:?}");
-        assert!(page.body.contains("<strong>Not saved:</strong>"), "{body}");
+        assert!(page.body.contains("<strong>Not saved</strong>"), "{body}");
         assert!(
             page.body
-                .contains("<strong>The config can't be read:</strong>"),
+                .contains("<strong>The config can&#39;t be read</strong>"),
             "{body}: {}",
             page.body
         );

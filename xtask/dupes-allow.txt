@@ -133,3 +133,6 @@ master_id
 backup
 daily
 http://
+# The status page's scores card's id and the scores database's name in an error: two facts
+# that share a spelling (ADR 0041).
+scores

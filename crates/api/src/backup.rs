@@ -10,9 +10,10 @@ use config::{Backup, Config, DEFAULT_BACKUP_KEEP};
 use features::backup::Requests;
 
 use crate::form;
+use crate::page::{self, Tab, escape};
 use crate::reply::Reply;
 use crate::request::Request;
-use crate::status::{self, document, escape};
+use crate::status;
 
 /// The settings page's path, and its form's.
 pub(crate) const PATH: &str = "/status/backup";
@@ -29,10 +30,10 @@ pub(crate) const MAX_BODY: usize = 4 * 1024;
 const MAX_KEEP: u32 = 100;
 
 /// What the page says above a refused save.
-const NOT_SAVED: &str = "Not saved:";
+const NOT_SAVED: &str = "Not saved";
 
 /// What the page says above the error reading the config file.
-const CANT_READ: &str = "The config can't be read:";
+const CANT_READ: &str = "The config can't be read";
 
 /// Whether `path` is one of the forms' POST paths.
 pub(crate) fn is_form(path: &str) -> bool {
@@ -193,50 +194,61 @@ impl Fields {
     }
 }
 
-/// The settings page with `fields` in its form and `problems`, each a label and its text,
-/// above it.
+/// The settings page with `fields` in its form and `problems`, each a title and its text,
+/// in alerts above it.
 fn settings(code: u16, fields: &Fields, problems: &[(&str, &str)]) -> Reply {
-    let mut note = String::new();
-    for (label, text) in problems {
-        note += &["<p><strong>", label, "</strong> ", &escape(text), "</p>\n"].concat();
-    }
+    let note: String = problems
+        .iter()
+        .map(|(title, text)| page::alert(title, text))
+        .collect();
     let checked = if fields.daily { " checked" } else { "" };
-    let html = format!(
-        "<section id=\"backup-settings\">\n<h2>Backup settings</h2>\n\
-         <p><a href=\"{}\">Back to the status</a></p>\n{note}\
-         <form method=\"post\" action=\"{PATH}\">\n\
-         <p><label>Folder <input type=\"text\" name=\"dir\" value=\"{}\" size=\"50\"></label>\
-         </p>\n\
-         <p><label><input type=\"checkbox\" name=\"daily\" value=\"on\"{checked}> Back up \
-         daily</label></p>\n\
-         <p><label>Sets to keep <input type=\"number\" name=\"keep\" value=\"{}\" min=\"1\" \
-         max=\"{MAX_KEEP}\"></label></p>\n\
-         <p><button type=\"submit\">Save</button></p>\n</form>\n\
-         <p>The folder must exist, usually on the NAS. Each backup writes a folder \
-         <code>backup-&lt;time&gt;</code> in it and deletes the oldest past the sets to \
-         keep; nothing else in it is touched. The settings are saved in the config file.</p>\n\
-         </section>\n",
-        status::PATH,
+    let form = format!(
+        "<form method=\"post\" action=\"{PATH}\" class=\"fields\">\n\
+         <div class=\"field\">\n<label for=\"dir\">Folder</label>\n\
+         <input class=\"input\" type=\"text\" id=\"dir\" name=\"dir\" value=\"{}\">\n\
+         <p>An absolute path to a folder that exists on the service's Mac, usually on the \
+         NAS. Each backup writes a folder <code>backup-&lt;time&gt;</code> in it; nothing \
+         else in it is touched.</p>\n</div>\n\
+         <div class=\"check\">\n\
+         <input class=\"checkbox\" type=\"checkbox\" id=\"daily\" name=\"daily\" \
+         value=\"on\"{checked}>\n\
+         <div><label for=\"daily\">Back up daily</label>\
+         <p class=\"muted\">When the newest set is over 24 hours old. Without it, a backup \
+         runs only when asked for.</p></div>\n</div>\n\
+         <div class=\"field\">\n<label for=\"keep\">Sets to keep</label>\n\
+         <input class=\"input input-short\" type=\"number\" id=\"keep\" name=\"keep\" \
+         value=\"{}\" min=\"1\" max=\"{MAX_KEEP}\">\n\
+         <p>The oldest sets past this many are deleted after each backup.</p>\n</div>\n\
+         <div class=\"card-footer\"><button class=\"button\" type=\"submit\">Save</button>\
+         <a class=\"button button-outline\" href=\"{}\">Back to the status</a></div>\n\
+         </form>\n",
         escape(&fields.dir),
-        escape(&fields.keep)
-    );
-    Reply::html(code, vec![], document(&html, false))
-}
-
-/// A page with `text` and a link back to the status, with `code`.
-fn message(code: u16, text: &str) -> Reply {
-    let html = format!(
-        "<p>{}</p>\n<p><a href=\"{}\">Backup settings</a> · <a href=\"{}\">Status</a></p>\n",
-        escape(text),
-        PATH,
+        escape(&fields.keep),
         status::PATH
     );
-    Reply::html(code, vec![], document(&html, false))
+    let card = page::card(
+        "backup-settings",
+        "Backup settings",
+        "Saved in the service's config file. A change takes effect at once.",
+        "",
+        &form,
+    );
+    Reply::html(code, vec![], page::document(Tab::Backups, &(note + &card)))
+}
+
+/// A page refusing a form with `text`, with `code`. The tabs lead back to the pages.
+fn message(code: u16, text: &str) -> Reply {
+    let html = page::alert("Not done", text);
+    Reply::html(code, vec![], page::document(Tab::Backups, &html))
 }
 
 /// A `303 See Other` to `location`, so the browser GETs the page after the POST and a reload
 /// doesn't post the form again.
 fn see_other(location: &'static str) -> Reply {
     let html = format!("<p><a href=\"{location}\">Continue</a></p>\n");
-    Reply::html(303, vec![("Location", location)], document(&html, false))
+    Reply::html(
+        303,
+        vec![("Location", location)],
+        page::document(Tab::Backups, &html),
+    )
 }

@@ -338,8 +338,9 @@ library between requests, from the stored list, the catalog and the replies so f
 ### The status page
 
 `http://<mbp2021>:7878/status`, one page for the owner's browser on any Mac on the LAN, open
-without a sign-in. It reloads itself every 30 seconds and has one section per part of the
-service, each added by the phase that builds that part:
+without a sign-in. It reloads itself every 30 seconds and has one card per part of the
+service, each added by the phase that builds that part, in shadcn/ui's look written as plain
+CSS ([ADR 0041](decisions/0041-the-pages-look.md)):
 
 - **Community sync:** library and candidate releases fetched, queued, failed, gone and due for
   refresh; running, paused or yielding to the player; requests in the last hour; the last
