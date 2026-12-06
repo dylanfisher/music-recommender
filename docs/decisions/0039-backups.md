@@ -86,7 +86,8 @@ in [ADR 0040](0040-status-page-forms.md).
   thread, fails at once as busy.
 - **The last failure.** Its time and message are kept in `backup.failed` in the data
   directory, so the page and `sync status`, in another process, can show it; the next success
-  deletes it. A backup refused as busy, or without a `[backup]` table, isn't a failure of a
+  deletes it. A success that can't delete it is still a success: its log line and the
+  command's output say the old record couldn't be removed and why, and no retry hour is set. A backup refused as busy, or without a `[backup]` table, isn't a failure of a
   backup and isn't kept.
 - **When.** A thread in `serve`, always started, reads the table each time round. With
   `daily = true` it backs up when the newest complete set is 24 hours old or more, or there is

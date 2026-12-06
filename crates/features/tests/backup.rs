@@ -256,6 +256,28 @@ fn a_failed_run_leaves_no_complete_set_and_the_next_cleans_up_after_it() {
 }
 
 #[test]
+fn a_failure_record_that_can_t_be_removed_doesn_t_fail_a_complete_backup() {
+    let setup = setup("unremoved", "");
+    setup.fixture();
+    // A folder where the failure file is can't be removed as a file.
+    let failed = setup.data().join("backup.failed");
+    fs::create_dir(&failed).unwrap();
+    fs::write(failed.join("x"), b"").unwrap();
+    let summary = setup.back_up(&FakeClock::new()).unwrap();
+    assert_eq!(names(&setup.nas), [SET_AT_START]);
+    let line = summary.to_string();
+    assert!(line.contains(SET_AT_START), "{line}");
+    assert!(
+        line.contains(&format!(
+            "the old failure record {} can't be removed",
+            failed.display()
+        )),
+        "{line}"
+    );
+    assert!(failed.is_dir());
+}
+
+#[test]
 fn keeps_the_newest_sets_and_leaves_every_other_name_alone() {
     let setup = setup("keep", "keep = 2\n");
     setup.fixture();

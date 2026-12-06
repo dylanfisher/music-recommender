@@ -62,6 +62,10 @@ pub struct Summary {
     pub files: Vec<(&'static str, u64)>,
     /// How many older sets were deleted.
     pub deleted: usize,
+    /// The last failure's file and why it couldn't be removed after this success: the set
+    /// is complete all the same, and the status shows the old failure until a later
+    /// success removes it.
+    pub unremoved_failure: Option<(PathBuf, io::Error)>,
 }
 
 impl fmt::Display for Summary {
@@ -76,9 +80,17 @@ impl fmt::Display for Summary {
             size_words(bytes)
         )?;
         match self.deleted {
-            0 => Ok(()),
-            1 => write!(f, "; deleted 1 older set"),
-            n => write!(f, "; deleted {n} older sets"),
+            0 => {}
+            1 => write!(f, "; deleted 1 older set")?,
+            n => write!(f, "; deleted {n} older sets")?,
+        }
+        match &self.unremoved_failure {
+            None => Ok(()),
+            Some((path, error)) => write!(
+                f,
+                "; the old failure record {} can't be removed: {error}",
+                path.display()
+            ),
         }
     }
 }
@@ -206,12 +218,15 @@ pub(crate) fn back_up(
 ) -> Result<Summary, BackupError> {
     let failed = data_dir.join(FAILED_FILE);
     match attempt(data_dir, backup, clock) {
-        Ok(summary) => match fs::remove_file(&failed) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                Err(BackupError::File(failed, error))
+        Ok(mut summary) => {
+            match fs::remove_file(&failed) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    summary.unremoved_failure = Some((failed, error));
+                }
+                _ => {}
             }
-            _ => Ok(summary),
-        },
+            Ok(summary)
+        }
         Err(error @ (BackupError::Busy(_) | BackupError::Lock(..))) => Err(error),
         Err(error) => {
             let at = unix_seconds(clock.now());
@@ -273,6 +288,7 @@ fn attempt(data_dir: &Path, backup: &Backup, clock: &dyn Clock) -> Result<Summar
         set,
         files,
         deleted,
+        unremoved_failure: None,
     })
 }
 
