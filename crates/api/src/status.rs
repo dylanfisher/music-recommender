@@ -5,7 +5,7 @@
 
 use config::Config;
 use features::clock::Clock;
-use features::status::{self, RequestKind, Status, Tier};
+use features::status::{self, Counted, RequestKind, Status, Tier};
 
 use crate::backup;
 use crate::page::{self, Badge, Tab, escape, item};
@@ -14,9 +14,10 @@ use crate::reply::Reply;
 /// The page's path.
 pub(crate) const PATH: &str = "/status";
 
-/// Answers `GET /status` with the page.
-pub(crate) fn answer(config: &Config, clock: &dyn Clock) -> Reply {
-    let (code, body) = match status::read(config, clock) {
+/// Answers `GET /status` with the page, the sync's counts from `counted` while they are
+/// recent.
+pub(crate) fn answer(config: &Config, clock: &dyn Clock, counted: &Counted) -> Reply {
+    let (code, body) = match status::read(config, clock, counted) {
         Ok(status) => (200, sections(&status)),
         Err(error) => (
             500,

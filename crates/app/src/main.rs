@@ -13,6 +13,7 @@ use features::clock::{Clock, SystemClock, unix_seconds};
 use features::download::{NewJob, Policy, Source};
 use features::list::{self, Ask, Of, SeedSlots};
 use features::rediscover::Kept;
+use features::status::Counted;
 use features::{
     backup, download, evaluate, fetch, import, profile, rescore, stager, staging, status, sync,
 };
@@ -129,7 +130,8 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
             );
         }
         ["sync", "status"] => {
-            let status = status::read(&config()?, &clock).map_err(|e| e.to_string())?;
+            let status =
+                status::read(&config()?, &clock, &Counted::default()).map_err(|e| e.to_string())?;
             println!("{status}");
         }
         ["sync", args @ ..] => {

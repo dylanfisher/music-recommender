@@ -21,7 +21,7 @@ use catalog::community::{Community, ListedKind, Request, RequestKind, Tier};
 use clock::{FakeClock, START};
 use config::Config;
 use features::clock::Clock;
-use features::status;
+use features::status::{self, Counted};
 use features::sync::{self, Stopped, Summary, SyncError};
 use sources::discogs::api::Client;
 use stub::{Stub, reply};
@@ -145,7 +145,13 @@ fn the_sync_keeps_its_sends_for_an_hour() {
     // Long past the pacer's span, within the hour.
     clock.sleep(Duration::from_mins(30));
     assert_eq!(run(&config, &clock, None).unwrap().requests, 1);
-    assert_eq!(status::read(&config, &clock).unwrap().sync.requests, 3);
+    assert_eq!(
+        status::read(&config, &clock, &Counted::default())
+            .unwrap()
+            .sync
+            .requests,
+        3
+    );
 }
 
 #[test]
@@ -555,7 +561,7 @@ fn status_gives_the_time_left_as_a_lower_bound_at_a_second_a_request() {
     let stub = Stub::releases();
     let ids: Vec<u64> = (1..=200).collect();
     let config = setup("status-left", &stub, &ids);
-    let status = status::read(&config, &FakeClock::new())
+    let status = status::read(&config, &FakeClock::new(), &Counted::default())
         .unwrap()
         .to_string();
     assert!(
@@ -699,7 +705,9 @@ fn a_release_is_failed_after_ten_bad_replies_keeping_its_values() {
         (progress.total().failed, progress.total().with_values),
         (1, 1)
     );
-    let status = status::read(&config, &clock).unwrap().to_string();
+    let status = status::read(&config, &clock, &Counted::default())
+        .unwrap()
+        .to_string();
     assert!(
         status.contains(
             "1 failed, 0 gone, 0 due for refresh\n\

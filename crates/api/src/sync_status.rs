@@ -3,21 +3,23 @@
 
 use config::Config;
 use features::clock::Clock;
-use features::status::{self, Found, Status, SyncStatus};
+use features::status::{self, Counted, Found, Status, SyncStatus};
 use serde_json::{Map, Value, json};
 
 use crate::body::{BODY, internal, only};
 use crate::reply::{Refusal, Reply};
 
-/// Answers with the status read at the clock's time. Nothing that can't be read fails it,
+/// Answers with the status read at the clock's time, the sync's counts from `counted` while
+/// they are recent. Nothing that can't be read fails it,
 /// but the community database and the sync lock file: those are a 500.
 pub(crate) fn answer(
     body: &Map<String, Value>,
     config: &Config,
     clock: &dyn Clock,
+    counted: &Counted,
 ) -> Result<Reply, Refusal> {
     only(body, BODY, &[])?;
-    let status = status::read(config, clock).map_err(internal)?;
+    let status = status::read(config, clock, counted).map_err(internal)?;
     let mut reply = Map::new();
     reply.insert("at".to_string(), json!(status.at));
     reply.insert("sync".to_string(), sync(&status.sync));

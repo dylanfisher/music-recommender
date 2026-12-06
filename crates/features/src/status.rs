@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use catalog::backup as stored_backup;
 use catalog::build::{self, State};
@@ -286,7 +287,29 @@ impl SyncStatus {
 pub const OTHER_SHAPE: &str = "its tables are from another version; the file will be replaced \
                                when a sync next opens it, and the profile loaded again";
 
-/// The status at the clock's time. It only reads: a missing community database is a sync
+/// How long a service shows the sync's counts before it counts again, in seconds. Counting
+/// reads every request and its result, half a second on a million requests and most of the
+/// status's time, and the sync changes the counts by one a second at most (ADR 0042).
+const COUNTS_KEPT: i64 = 30;
+
+/// The sync's counts as last counted and when, which a service shares among its request
+/// threads so the status page and `POST /v1/sync/status` count once every `COUNTS_KEPT`
+/// seconds between them. Clones share it. A command makes its own and so counts.
+#[derive(Debug, Clone, Default)]
+pub struct Counted(Arc<Mutex<Option<KeptCounts>>>);
+
+/// What `Counted` holds: the library's, the candidates' and the lists' counts, and when
+/// they were counted, in seconds since the Unix epoch.
+#[derive(Debug, Clone, Copy)]
+struct KeptCounts {
+    at: i64,
+    counts: (Counts, Counts, Counts),
+}
+
+/// The status at the clock's time, with the sync's counts from `counted` when it has some
+/// under `COUNTS_KEPT` seconds old, and counted and kept there otherwise; the rest of the
+/// status is always read now. A second request meanwhile waits for the count rather than
+/// starting its own. It only reads: a missing community database is a sync
 /// that hasn't run (all zero), and one of another shape is left for the sync to replace;
 /// the catalog and its build are opened read-only, and left as they are, and a failure to
 /// read them is shown in the dumps' part rather than failing the status.
@@ -294,7 +317,7 @@ pub const OTHER_SHAPE: &str = "its tables are from another version; the file wil
 /// # Errors
 ///
 /// When the community database fails, or the sync lock file can't be checked.
-pub fn read(config: &Config, clock: &dyn Clock) -> Result<Status, SyncError> {
+pub fn read(config: &Config, clock: &dyn Clock, counted: &Counted) -> Result<Status, SyncError> {
     let now = clock.now();
     let at = unix_seconds(now);
     let running = Community::syncing(&config.data_dir)?;
@@ -304,7 +327,17 @@ pub fn read(config: &Config, clock: &dyn Clock) -> Result<Status, SyncError> {
             Reading::OtherShape => (Progress::default(), QueueView::default(), 0, true),
             Reading::Open(db) => {
                 let since = now.checked_sub(REQUESTS_SPAN).unwrap_or(now);
-                let (progress, requests) = db.progress_and_sends(at, since)?;
+                let mut kept = counted.0.lock().unwrap_or_else(PoisonError::into_inner);
+                // A clock set back makes the age negative, and the counts are read again.
+                let fresh = kept
+                    .filter(|kept| (0..COUNTS_KEPT).contains(&(at - kept.at)))
+                    .map(|kept| kept.counts);
+                let (progress, requests) = db.progress_and_sends(at, since, fresh)?;
+                if fresh.is_none() {
+                    let counts = (progress.library, progress.candidates, progress.lists);
+                    *kept = Some(KeptCounts { at, counts });
+                }
+                drop(kept);
                 (progress, db.queue_view(at)?, requests, false)
             }
         };

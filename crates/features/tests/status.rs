@@ -12,7 +12,7 @@ use catalog::community::{Community, Counts, Request, Tier, Values};
 use clock::{FakeClock, START};
 use config::Config;
 use features::clock::Clock;
-use features::status;
+use features::status::{self, Counted};
 
 const VALUES: Values = Values {
     rating_average: 3.5,
@@ -55,10 +55,41 @@ fn fixture(config: &Config) {
 }
 
 #[test]
+fn the_counts_are_kept_for_30_seconds_and_the_rest_is_read_each_time() {
+    let config = setup("counts-kept");
+    fixture(&config);
+    let clock = FakeClock::new();
+    let counted = Counted::default();
+    let first = status::read(&config, &clock, &counted).unwrap().sync;
+    assert_eq!(first.progress.library.queued, 2);
+
+    let mut db = Community::open(&config.data_dir).unwrap();
+    db.queue_releases(&[6, 7], Tier::Library).unwrap();
+    db.set_paused(true).unwrap();
+    clock.sleep(Duration::from_secs(29));
+    let kept = status::read(&config, &clock, &counted).unwrap().sync;
+    assert_eq!(kept.progress.library, first.progress.library);
+    // What isn't a count is read now: the pause, and the queue's tiers.
+    assert!(kept.progress.paused);
+    assert_eq!(kept.queue.tiers[0], (Tier::Library, 4));
+    // Another holder of counts, as a command is, counts.
+    let other = status::read(&config, &clock, &Counted::default()).unwrap();
+    assert_eq!(other.sync.progress.library.queued, 4);
+
+    clock.sleep(Duration::from_secs(1));
+    let counted_again = status::read(&config, &clock, &counted).unwrap().sync;
+    assert_eq!(counted_again.progress.library.queued, 4);
+    // Those counts are kept in their turn.
+    db.queue_releases(&[8], Tier::Library).unwrap();
+    let kept = status::read(&config, &clock, &counted).unwrap().sync;
+    assert_eq!(kept.progress.library.queued, 4);
+}
+
+#[test]
 fn counts_the_library_and_the_candidates_apart() {
     let config = setup("by-source");
     fixture(&config);
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let progress = &status.sync.progress;
     assert_eq!(
         progress.library,
@@ -99,12 +130,12 @@ fn shows_the_yield_only_while_a_sync_holds_the_lock() {
         .set_yielding(Some(START - 300))
         .unwrap();
     let clock = FakeClock::new();
-    let idle = status::read(&config, &clock).unwrap();
+    let idle = status::read(&config, &clock, &Counted::default()).unwrap();
     assert!(!idle.sync.running);
     assert_eq!(idle.sync.progress.yielding_since, None);
 
     let lock = Community::lock(&config.data_dir).unwrap();
-    let running = status::read(&config, &clock).unwrap();
+    let running = status::read(&config, &clock, &Counted::default()).unwrap();
     assert!(running.sync.running);
     assert_eq!(running.sync.progress.yielding_since, Some(START - 300));
     // The check let go of the lock file: the sync's lock is still the only one, and once
@@ -121,7 +152,7 @@ fn counts_the_requests_of_the_last_hour() {
     for sent in [START - 3600, START - 3599, START - 60, START] {
         db.record_send(at(sent), hour).unwrap();
     }
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(status.sync.requests, 3);
 }
 
@@ -132,7 +163,7 @@ fn sync_status_prints_every_count() {
     let db = Community::open(&config.data_dir).unwrap();
     db.set_yielding(Some(START - 300)).unwrap();
     let _lock = Community::lock(&config.data_dir).unwrap();
-    let printed = status::read(&config, &FakeClock::new())
+    let printed = status::read(&config, &FakeClock::new(), &Counted::default())
         .unwrap()
         .to_string();
     assert_eq!(
@@ -195,7 +226,7 @@ fn the_backups_newest_set_its_size_and_how_many() {
     .unwrap();
     // Not a set: left out of the count.
     std::fs::create_dir(nas.join("backup-notes")).unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(
         backup_lines(&status),
         format!(
@@ -209,7 +240,7 @@ last backup failure: none",
     // On demand, and running.
     let (config, nas) = setup_backup("backups-on-demand", "");
     let _lock = catalog::backup::lock(&config.data_dir).unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(
         backup_lines(&status),
         format!(
@@ -229,14 +260,14 @@ fn the_last_backup_failure_is_shown_until_a_backup_works() {
     let clock = FakeClock::new();
     let error = features::backup::run(&config, &clock).unwrap_err();
     clock.sleep(Duration::from_mins(5));
-    let status = status::read(&config, &clock).unwrap();
+    let status = status::read(&config, &clock, &Counted::default()).unwrap();
     assert!(
         backup_lines(&status).ends_with(&format!("\nlast backup failure: 5 min ago: {error}")),
         "{status}"
     );
     fixture(&config);
     features::backup::run(&config, &clock).unwrap();
-    let status = status::read(&config, &clock).unwrap();
+    let status = status::read(&config, &clock, &Counted::default()).unwrap();
     assert!(
         backup_lines(&status).ends_with("\nlast backup failure: none"),
         "{status}"
@@ -247,7 +278,7 @@ fn the_last_backup_failure_is_shown_until_a_backup_works() {
 fn a_backup_folder_that_cant_be_read_is_shown_not_as_no_backups() {
     let (config, nas) = setup_backup("backup-unmounted", "");
     std::fs::remove_dir(&nas).unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let lines = backup_lines(&status);
     assert!(
         lines.contains(&format!(
@@ -264,7 +295,7 @@ fn a_config_that_no_longer_loads_is_shown_as_its_error() {
     let (config, _) = setup_backup("backup-broken-config", "");
     let text = std::fs::read_to_string(&config.path).unwrap();
     std::fs::write(&config.path, text + "keep_typo = 1\n").unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let lines = backup_lines(&status);
     assert!(
         lines.starts_with("backups: the config can't be read: ")
@@ -281,7 +312,7 @@ const PREVIOUS_SCHEMA: &[u8] = include_bytes!("fixtures/previous-schema.sqlite")
 fn a_missing_database_reads_as_no_sync_and_is_not_created() {
     let config = setup("missing");
     let before = support::files(&config.data_dir);
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(support::files(&config.data_dir), before);
     assert_eq!(status.sync.progress.total(), Counts::default());
     assert_eq!(status.sync.requests, 0);
@@ -295,7 +326,7 @@ fn a_database_of_another_shape_is_left_alone_and_the_status_says_so() {
     let file = config.data_dir.join("community.sqlite");
     std::fs::write(&file, PREVIOUS_SCHEMA).unwrap();
     let before = support::files(&config.data_dir);
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), PREVIOUS_SCHEMA);
     assert_eq!(support::files(&config.data_dir), before);
     assert!(status.sync.other_shape);
@@ -344,7 +375,7 @@ fn the_catalog_in_use_and_its_counts() {
     features::import::run(&config, &FakeClock::new(), 100, &mut |_| {}).unwrap();
     let clock = FakeClock::new();
     clock.sleep(Duration::from_hours(3));
-    let status = status::read(&config, &clock).unwrap();
+    let status = status::read(&config, &clock, &Counted::default()).unwrap();
     assert_eq!(status.dumps.newest_set, Ok(Some("20000101".to_string())));
     assert_eq!(status.dumps.running, Ok(false));
     assert_eq!(
@@ -387,7 +418,7 @@ fn a_build_in_progress_against_the_catalogs_counts() {
     .unwrap();
     features::import::run(&config, &FakeClock::new(), 1, &mut |_| {}).unwrap_err();
     let lock = catalog::build::lock(&config.data_dir).unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(status.dumps.running, Ok(true));
     let lines = dumps_lines(&status);
     assert!(
@@ -408,7 +439,7 @@ fn a_build_in_progress_against_the_catalogs_counts() {
 fn a_dumps_folder_that_cant_be_read_is_shown_not_failed() {
     let (config, dumps) = setup_dumps("unmounted");
     std::fs::remove_dir_all(&dumps).unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let error = status.dumps.newest_set.clone().unwrap_err();
     assert!(error.contains(&dumps.display().to_string()), "{error}");
     assert!(
@@ -423,7 +454,7 @@ fn a_catalog_of_another_shape_is_left_alone_and_the_status_says_so() {
     let file = config.data_dir.join("catalog.sqlite");
     std::fs::write(&file, PREVIOUS_SCHEMA).unwrap();
     let before = support::files(&config.data_dir);
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     assert_eq!(support::files(&config.data_dir), before);
     assert!(
         status
@@ -442,7 +473,7 @@ fn a_catalog_that_cant_be_read_is_shown_not_failed() {
         vec![0xA5; 8192],
     )
     .unwrap();
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let printed = status.to_string();
     assert!(printed.contains("library: "), "{printed}");
     assert!(

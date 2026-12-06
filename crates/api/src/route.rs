@@ -6,6 +6,7 @@ use features::clock::Clock;
 use features::list::SeedSlots;
 use features::rediscover::Kept;
 use features::rescore::Requests;
+use features::status::Counted;
 use serde_json::{Map, Value};
 
 use crate::reply::{Refusal, Reply};
@@ -97,7 +98,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// sign-in (ADR 0031) and the forms are taken only from the service's own page (ADR 0040),
 /// and ask `backups` for a backup or to read the settings again. A profile kept asks
 /// `rescore` for the scores' rebuild; Rediscover and Threads keep their seeds' read in
-/// `kept`.
+/// `kept`, and the status page and the sync status the sync's counts in `counted`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a part every request's thread shares, and a route takes the ones it uses"
+)]
 pub(crate) fn answer(
     request: &Request,
     config: &Config,
@@ -106,12 +111,13 @@ pub(crate) fn answer(
     slots: &SeedSlots,
     kept: &Kept,
     backups: &Backups,
+    counted: &Counted,
 ) -> Reply {
     if request.page {
         return if request.path == backup::PATH {
             backup::page(config)
         } else {
-            status::answer(config, clock)
+            status::answer(config, clock, counted)
         };
     }
     if backup::is_form(&request.path) {
@@ -130,9 +136,8 @@ pub(crate) fn answer(
         Some(Route::Feedback(route)) => {
             object(&request.body).and_then(|body| feedback::answer(route, &body, config, clock))
         }
-        Some(Route::SyncStatus) => {
-            object(&request.body).and_then(|body| sync_status::answer(&body, config, clock))
-        }
+        Some(Route::SyncStatus) => object(&request.body)
+            .and_then(|body| sync_status::answer(&body, config, clock, counted)),
         Some(Route::Recommendations) => object(&request.body)
             .and_then(|body| recommendations::answer(&body, config, clock, slots)),
         Some(Route::Rediscover(route)) => object(&request.body)

@@ -147,6 +147,14 @@ const PAUSED: &str = "paused";
 /// How many failed releases `progress` lists.
 const FAILED_SHOWN: usize = 10;
 
+/// The `?1` most recent failed releases and their last errors. The `CROSS JOIN` makes
+/// SQLite read `result` first, in one pass: left to choose, it walks every release in
+/// `request` and looks each one's result up, over a second on a million requests.
+const FAILED_RELEASES: &str =
+    "SELECT q.id, r.error FROM result r CROSS JOIN request q ON q.seq = r.request
+     WHERE r.error IS NOT NULL AND q.kind = 0
+     ORDER BY r.fetched_at DESC, q.id LIMIT ?1";
+
 const LAST_ERROR: &str = "last_error";
 const LAST_ERROR_AT: &str = "last_error_at";
 const YIELDING_SINCE: &str = "yielding_since";
@@ -1458,14 +1466,7 @@ impl Community {
 
     fn failed_releases(&self) -> Result<Vec<(u64, String)>, DatabaseError> {
         let fail = |error| failure(&self.path, error);
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT q.id, r.error FROM result r JOIN request q ON q.seq = r.request
-                 WHERE r.error IS NOT NULL AND q.kind = 0
-                 ORDER BY r.fetched_at DESC, q.id LIMIT ?1",
-            )
-            .map_err(fail)?;
+        let mut statement = self.connection.prepare(FAILED_RELEASES).map_err(fail)?;
         statement
             .query_map([FAILED_SHOWN], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(fail)?
@@ -1487,11 +1488,13 @@ impl Community {
     ///
     /// When a read fails, or a queued release has a source this build doesn't know.
     pub fn progress(&self, now: i64) -> Result<Progress, DatabaseError> {
-        self.read(|| self.progress_now(now))
+        self.read(|| self.progress_now(now, None))
     }
 
     /// `progress` and the number of sends after `sends_after`, read in the same
-    /// transaction, so the requests agree with the counts.
+    /// transaction, so the requests agree with the counts. With `counted`, the library's,
+    /// the candidates' and the lists' counts from an earlier read, those are the counts and
+    /// nothing is counted: counting reads every request and result, most of this read's time.
     ///
     /// # Errors
     ///
@@ -1500,8 +1503,14 @@ impl Community {
         &self,
         now: i64,
         sends_after: SystemTime,
+        counted: Option<(Counts, Counts, Counts)>,
     ) -> Result<(Progress, u64), DatabaseError> {
-        self.read(|| Ok((self.progress_now(now)?, self.sends_after(sends_after)?)))
+        self.read(|| {
+            Ok((
+                self.progress_now(now, counted)?,
+                self.sends_after(sends_after)?,
+            ))
+        })
     }
 
     /// The queue's tiers, the next requests due at time `now` and the latest fetched, read
@@ -1592,15 +1601,23 @@ impl Community {
         Ok(read)
     }
 
-    /// The reads of `progress`, for the caller's transaction.
-    fn progress_now(&self, now: i64) -> Result<Progress, DatabaseError> {
+    /// The reads of `progress`, for the caller's transaction, counting unless `counted` has
+    /// the counts.
+    fn progress_now(
+        &self,
+        now: i64,
+        counted: Option<(Counts, Counts, Counts)>,
+    ) -> Result<Progress, DatabaseError> {
         let last_error = match (self.state(LAST_ERROR)?, self.state(LAST_ERROR_AT)?) {
             (Some(message), Some(at)) => Some((at, message)),
             _ => None,
         };
-        let (library, candidates, lists) = self
-            .counts(now)
-            .map_err(|error| failure(&self.path, error))?;
+        let (library, candidates, lists) = match counted {
+            Some(counted) => counted,
+            None => self
+                .counts(now)
+                .map_err(|error| failure(&self.path, error))?,
+        };
         Ok(Progress {
             library,
             candidates,
@@ -1804,7 +1821,9 @@ fn refresh_cutoff(now: i64) -> i64 {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Community, FILE_NAME, NEVER_FETCHED, Reading, Values};
+    use super::{
+        Community, FAILED_RELEASES, FAILED_SHOWN, FILE_NAME, NEVER_FETCHED, Reading, Values,
+    };
 
     /// A fresh directory that is removed when it drops, so a failed assertion leaves none.
     struct TempDir(PathBuf);
@@ -1822,6 +1841,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_failed_releases_are_read_from_the_results_in_one_pass() {
+        let dir = TempDir::new("failed-plan");
+        let db = Community::open(&dir.0).unwrap();
+        let plan: Vec<String> = db
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {FAILED_RELEASES}"))
+            .unwrap()
+            .query_map([FAILED_SHOWN], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(plan[0], "SCAN r", "{plan:?}");
+        assert!(
+            plan[1].starts_with("SEARCH q USING INTEGER PRIMARY KEY"),
+            "{plan:?}"
+        );
     }
 
     #[test]

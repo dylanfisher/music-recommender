@@ -15,7 +15,7 @@ use std::sync::Arc;
 use client::{basic, bearer, fetch, get_with, post, post_with, send};
 use clock::{FakeClock, START};
 use config::Config;
-use features::status::{self, Community, Request, Tier, Values};
+use features::status::{self, Community, Counted, Request, Tier, Values};
 
 const HTML: &str = "text/html; charset=utf-8";
 
@@ -133,7 +133,7 @@ fn shows_the_counts_the_status_reads() {
     fixture(&config);
     let page = fetch(addr, &get_with("/status", &[]));
     assert_eq!(page.status, 200, "{page:?}");
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     let progress = &status.sync.progress;
     for (name, counts) in [
         ("Library", progress.library),
@@ -163,6 +163,24 @@ fn shows_the_counts_the_status_reads() {
     ] {
         assert!(page.body.contains(&line), "{line}\n{}", page.body);
     }
+}
+
+#[test]
+fn the_page_and_the_sync_status_share_the_counts_they_keep() {
+    let (addr, config) = start("counts-kept");
+    fixture(&config);
+    let row = "<tr><th>Library</th><td>1</td><td>1</td><td>1</td><td>1</td><td>0</td></tr>";
+    let page = fetch(addr, &get_with("/status", &[]));
+    assert!(page.body.contains(row), "{}", page.body);
+
+    // The server's clock stands still, so the counts stay the ones first counted.
+    let mut db = Community::open(&config.data_dir).unwrap();
+    db.queue_releases(&[5, 6], Tier::Library).unwrap();
+    let page = fetch(addr, &get_with("/status", &[]));
+    assert!(page.body.contains(row), "{}", page.body);
+    let reply = send(addr, &post("/v1/sync/status", "{}"));
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(reply.body["sync"]["library"]["queued"], 1, "{reply:?}");
 }
 
 #[test]
@@ -339,7 +357,7 @@ fn shows_the_catalog_and_each_dumps_counts() {
     ] {
         assert!(page.body.contains(line), "{line}\n{}", page.body);
     }
-    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let status = status::read(&config, &FakeClock::new(), &Counted::default()).unwrap();
     for row in status.dumps.rows() {
         let html = format!("<tr><th>{}</th><td>{}</td></tr>", row.dump, row.counts());
         assert!(page.body.contains(&html), "{html}\n{}", page.body);

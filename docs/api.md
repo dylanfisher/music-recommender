@@ -265,6 +265,9 @@ version of the service is a 500 `internal` until the sync next opens it and star
 
 What the service is doing: the community sync and the dumps' import. It is the same status
 `sync status` prints and `GET /status` shows, read at one time, for the player's settings.
+The service counts the sync's requests at most once every 30 s, so the counts and
+`seconds_left`, here and on the page, can be that much older than `at`
+([ADR 0042](decisions/0042-status-counts-kept.md)).
 
 ```json
 {}
