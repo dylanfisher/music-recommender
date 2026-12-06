@@ -814,6 +814,61 @@ Decisions go in ADR 0037.
 - [ ] **Checkpoint (owner):** with the player's phase 94, open a few artists' discographies and
       sort them by rating while the values come in.
 
+### 13. Backups
+
+The owner (2026-12-05) asked for "automatic backups of just the expensive data we fetch from
+discogs", then: "lets buld this out and make it configurable via the status page, and where to
+save it (and have it all save the config)". Nothing backed the data directory up before:
+`community.sqlite` held 919,049 fetched replies, a month of requests, in one copy. Decisions go
+in ADR 0039 (the backup) and ADR 0040 (the page's forms).
+
+- [ ] **13.1 The config.** A `[backup]` table, off when absent: `dir` (absolute, required with
+      the table), `daily` (off when absent) and `keep` (complete sets kept, 7 when absent).
+      `config` reads it with the rest and can write it back: only the `[backup]` table's text
+      changes, the file stays 0600 and is replaced by a rename. `serve` reads the table again
+      at each use, so a save takes effect without a restart.
+- [ ] **13.2 The snapshot.** One set per backup, `backup-<UTC date and time>/` in `dir`, with
+      a gzip of each database that can't be rebuilt and exists: `community.sqlite`,
+      `downloads.sqlite`, `feedback.sqlite`, `rediscover.sqlite`. Each is copied with
+      `VACUUM INTO` to the data directory first (consistent while `serve` writes; SQLite
+      doesn't write over SMB), then gzipped to the set's folder, which is renamed from
+      `.partial` when every file is in it. Then all but the newest `keep` sets are deleted,
+      and nothing else in the folder is touched.
+- [ ] **13.3 When.** A thread in `serve`: with `daily`, a backup when the newest complete set
+      is over 24 hours old; and whenever one is asked for. `music-recommender backup` runs one
+      from the command line. One backup at a time, by a lock file.
+- [ ] **13.4 The status.** `features::status` gains the backup: on or off, the folder, the
+      newest set with its time and size, whether one runs, and the last failure. `sync status`
+      prints it and the page shows it. `POST /v1/sync/status` keeps its shape: the player
+      refuses a field it doesn't know.
+- [ ] **13.5 The page's forms.** `GET /status/backup` is a settings page that doesn't reload
+      itself; `POST /status/backup` saves it to the config and `POST /status/backup/run` asks
+      for a backup now. Both are HTML forms from the page, sent without the bearer, and
+      accepted only when the request's `Origin` names the host it was sent to.
+- [ ] **13.6 Docs.** `docs/api.md`'s status page, `recommendations.md`'s, the README (the
+      keys, and restoring a set by hand), AGENTS.md's write boundary.
+- [ ] **Budget:** a backup of the real 10.9 GB `community.sqlite`, timed by the owner's first
+      run; on fixtures, a set of 100,000 replies.
+- [ ] **Checkpoint (owner):** reinstall the agent, set the folder on the page, press "Back up
+      now", and see the set on the NAS.
+
+### 14. The pages' look
+
+The owner (2026-12-05): "recreate the status page, and any other public facing pages in
+recommender, using shadcn components https://ui.shadcn.com/docs/components (we don't need
+react, but i want the consistent component look and minimal aesthetic)". The pages are
+`GET /status` and phase 13's `GET /status/backup`. Decisions go in ADR 0041.
+
+- [ ] **14.1 One stylesheet and shell.** The look of shadcn's components in hand-written CSS,
+      inline in each page, no JavaScript and nothing fetched: its neutral palette, radius and
+      type scale, light and dark by the browser's setting. One function writes the document
+      for both pages.
+- [ ] **14.2 The status page.** Each section a card; states as badges; the counts and queues
+      as tables; errors as alerts; the same facts as before, none dropped.
+- [ ] **14.3 The settings page.** The form in the same components: label, input, checkbox,
+      buttons, and the refusal as an alert.
+- [ ] **Checkpoint (owner):** open both pages from each Mac, in light and dark.
+
 ## Waiting on the owner
 
 - **Phase 7 checkpoint:** `curl` the new routes from another Mac, 7.2's included, and judge
