@@ -152,8 +152,126 @@ dumps: off, the config has no [dumps] table
 fetch or import running: no
 catalog: none yet
 scores: none yet
-scores rebuilding: no"
+scores rebuilding: no
+backups: off, the config has no [backup] table
+backup running: no
+last backup failure: none"
     );
+}
+
+/// A config for `test` with a `[backup]` table of `keys` after `dir`, a folder `nas` created
+/// beside the data directory, and that folder.
+fn setup_backup(test: &str, keys: &str) -> (Config, std::path::PathBuf) {
+    let dir = support::fresh_dir("status", test);
+    let (path, _) = support::write_config(&dir);
+    let nas = dir.join("nas");
+    std::fs::create_dir(&nas).unwrap();
+    let config_text = std::fs::read_to_string(&path).unwrap()
+        + &format!("[backup]\ndir = \"{}\"\n{keys}", nas.display());
+    std::fs::write(&path, config_text).unwrap();
+    (config::load(&path).unwrap(), nas)
+}
+
+/// The backups' lines of what `sync status` prints: from `backups:` to the end.
+fn backup_lines(status: &status::Status) -> String {
+    let printed = status.to_string();
+    printed[printed.find("\nbackups: ").unwrap() + 1..].to_string()
+}
+
+#[test]
+fn the_backups_newest_set_its_size_and_how_many() {
+    let (config, nas) = setup_backup("backups", "daily = true\nkeep = 3\n");
+    for (name, bytes) in [
+        ("backup-2027-01-14T080000Z", 10),
+        ("backup-2027-01-15T050000Z", 1500),
+    ] {
+        std::fs::create_dir(nas.join(name)).unwrap();
+        std::fs::write(nas.join(name).join("community.sqlite.gz"), vec![0; bytes]).unwrap();
+    }
+    std::fs::write(
+        nas.join("backup-2027-01-15T050000Z/feedback.sqlite.gz"),
+        vec![0; 500],
+    )
+    .unwrap();
+    // Not a set: left out of the count.
+    std::fs::create_dir(nas.join("backup-notes")).unwrap();
+    let status = status::read(&config, &FakeClock::new()).unwrap();
+    assert_eq!(
+        backup_lines(&status),
+        format!(
+            "backups: daily, to {}, keeping 3 sets
+newest backup: 3 h 0 min ago, 2.00 KB; 2 sets
+backup running: no
+last backup failure: none",
+            nas.display()
+        )
+    );
+    // On demand, and running.
+    let (config, nas) = setup_backup("backups-on-demand", "");
+    let _lock = catalog::backup::lock(&config.data_dir).unwrap();
+    let status = status::read(&config, &FakeClock::new()).unwrap();
+    assert_eq!(
+        backup_lines(&status),
+        format!(
+            "backups: on demand, to {}, keeping 2 sets
+newest backup: none yet
+backup running: yes
+last backup failure: none",
+            nas.display()
+        )
+    );
+}
+
+#[test]
+fn the_last_backup_failure_is_shown_until_a_backup_works() {
+    let (config, _) = setup_backup("backup-failed", "");
+    // No database, so the backup fails.
+    let clock = FakeClock::new();
+    let error = features::backup::run(&config, &clock).unwrap_err();
+    clock.sleep(Duration::from_mins(5));
+    let status = status::read(&config, &clock).unwrap();
+    assert!(
+        backup_lines(&status).ends_with(&format!("\nlast backup failure: 5 min ago: {error}")),
+        "{status}"
+    );
+    fixture(&config);
+    features::backup::run(&config, &clock).unwrap();
+    let status = status::read(&config, &clock).unwrap();
+    assert!(
+        backup_lines(&status).ends_with("\nlast backup failure: none"),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_backup_folder_that_cant_be_read_is_shown_not_as_no_backups() {
+    let (config, nas) = setup_backup("backup-unmounted", "");
+    std::fs::remove_dir(&nas).unwrap();
+    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let lines = backup_lines(&status);
+    assert!(
+        lines.contains(&format!(
+            "\nnewest backup: the folder {} can't be read: ",
+            nas.display()
+        )),
+        "{lines}"
+    );
+    assert!(!lines.contains("none yet"), "{lines}");
+}
+
+#[test]
+fn a_config_that_no_longer_loads_is_shown_as_its_error() {
+    let (config, _) = setup_backup("backup-broken-config", "");
+    let text = std::fs::read_to_string(&config.path).unwrap();
+    std::fs::write(&config.path, text + "keep_typo = 1\n").unwrap();
+    let status = status::read(&config, &FakeClock::new()).unwrap();
+    let lines = backup_lines(&status);
+    assert!(
+        lines.starts_with("backups: the config can't be read: ")
+            && lines.contains("`backup.keep_typo`"),
+        "{lines}"
+    );
+    assert!(!lines.contains("newest backup"), "{lines}");
 }
 
 /// The community database as the build before this one wrote it, with another shape's tables.

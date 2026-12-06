@@ -1,10 +1,11 @@
 //! What the service is doing, read at one time: what `sync status` prints and the status
 //! page shows, so the two read the same numbers. One section for each part of the service:
-//! the community sync, the dumps and their import, and the scores.
+//! the community sync, the dumps and their import, the scores and the backups.
 
 use std::fmt;
 use std::path::PathBuf;
 
+use catalog::backup as stored_backup;
 use catalog::build::{self, State};
 use catalog::community::{Progress, QueueView, Reading};
 use catalog::discogs::{Catalog, Summary};
@@ -14,10 +15,11 @@ use catalog::score::{self, Computed, Scores};
 pub use catalog::community::{
     Community, Counts, Fetched, Listed, ListedKind, Request, RequestKind, Tier, Values,
 };
-use config::Config;
+use config::{Backup, Config};
 use sources::discogs::pacing::{DEFAULT_LIMIT, WINDOW};
 use sources::discogs::set::{self, Dump};
 
+use crate::backup::{self, BackupError, Sets};
 use crate::clock::{Clock, unix_seconds};
 use crate::import::ImportError;
 use crate::rescore::RescoreError;
@@ -41,6 +43,23 @@ pub struct Status {
     pub dumps: DumpsStatus,
     /// The scores computed from the catalog and the kept profile.
     pub scores: ScoresStatus,
+    /// The backups.
+    pub backup: BackupStatus,
+}
+
+/// The backups' part of the status (ADR 0039). Each is the error's text when it can't be
+/// read, shown in the section rather than failing the status.
+#[derive(Debug)]
+pub struct BackupStatus {
+    /// The `[backup]` table read from the config file now, `None` when it has none.
+    pub settings: Result<Option<Backup>, String>,
+    /// The complete sets in the folder, `None` without a table: a folder that can't be read,
+    /// a NAS not mounted, is shown as such and not as no backups.
+    pub found: Option<Result<Sets, String>>,
+    /// Whether a backup holds the backup lock.
+    pub running: Result<bool, String>,
+    /// The last failure's time and message, `None` since the last backup that worked.
+    pub last_failure: Result<Option<(i64, String)>, String>,
 }
 
 /// The scores' part of the status. Each is the error's text when it can't be read.
@@ -303,7 +322,28 @@ pub fn read(config: &Config, clock: &dyn Clock) -> Result<Status, SyncError> {
         },
         dumps: dumps(config),
         scores: scores(config),
+        backup: backups(config),
     })
+}
+
+/// The backups' part of the status, the table read from the config file now. Nothing here
+/// fails it: what can't be read is shown.
+fn backups(config: &Config) -> BackupStatus {
+    let settings = config::backup(&config.path).map_err(|error| error.to_string());
+    let found = match &settings {
+        Ok(Some(backup)) => Some(backup::found(&backup.dir).map_err(|error| {
+            format!("the folder {} can't be read: {error}", backup.dir.display())
+        })),
+        _ => None,
+    };
+    let data_dir = &config.data_dir;
+    BackupStatus {
+        settings,
+        found,
+        running: stored_backup::running(data_dir)
+            .map_err(|error| BackupError::from(error).to_string()),
+        last_failure: backup::last_failure(data_dir).map_err(|error| error.to_string()),
+    }
 }
 
 /// The scores' part of the status. Nothing here fails it: what can't be read is shown.
@@ -387,12 +427,96 @@ impl fmt::Display for Status {
         }
         writeln!(f, "time left: {}", sync.time_left())?;
         self.write_dumps(f)?;
-        write!(
+        writeln!(
             f,
             "\nscores: {}\nscores rebuilding: {}",
             self.scores_words(),
             self.scores.running_words()
-        )
+        )?;
+        self.write_backups(f)
+    }
+}
+
+impl Status {
+    /// The backups' lines of what `sync status` prints.
+    fn write_backups(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "backups: {}", self.backup.settings_words())?;
+        if let Some(newest) = self.backup_newest_words() {
+            writeln!(f, "newest backup: {newest}")?;
+        }
+        writeln!(f, "backup running: {}", self.backup.running_words())?;
+        write!(f, "last backup failure: {}", self.backup_failure_words())
+    }
+
+    /// The newest complete set and how many there are, in words: `3 h 0 min ago, 1.21 GB; 4
+    /// sets`. `None` without a `[backup]` table.
+    #[must_use]
+    pub fn backup_newest_words(&self) -> Option<String> {
+        let found = self.backup.found.as_ref()?;
+        Some(match found {
+            Err(error) => error.clone(),
+            Ok(Sets { newest: None, .. }) => "none yet".to_string(),
+            Ok(Sets {
+                count,
+                newest: Some(newest),
+            }) => format!(
+                "{} ago, {}; {count} {}",
+                self.ago(newest.at),
+                backup::size_words(newest.bytes),
+                if *count == 1 { "set" } else { "sets" }
+            ),
+        })
+    }
+
+    /// The last failure in words: `5 min ago: <message>`, or `none`.
+    #[must_use]
+    pub fn backup_failure_words(&self) -> String {
+        match &self.backup.last_failure {
+            Err(error) => format!("can't be read: {error}"),
+            Ok(None) => "none".to_string(),
+            Ok(Some((at, message))) => format!("{} ago: {message}", self.ago(*at)),
+        }
+    }
+}
+
+impl BackupStatus {
+    /// The settings in words: `daily, to /Volumes/NAS/backups, keeping 7 sets`, `off, …`, or
+    /// the config's error.
+    #[must_use]
+    pub fn settings_words(&self) -> String {
+        match &self.settings {
+            Err(error) => format!("the config can't be read: {error}"),
+            Ok(None) => "off, the config has no [backup] table".to_string(),
+            Ok(Some(backup)) => format!(
+                "{}, to {}, keeping {} {}",
+                self.mode_words(),
+                backup.dir.display(),
+                backup.keep,
+                if backup.keep == 1 { "set" } else { "sets" }
+            ),
+        }
+    }
+
+    /// When backups run, in words: `off`, `on demand` or `daily`; for an unreadable config,
+    /// `unknown`.
+    #[must_use]
+    pub fn mode_words(&self) -> &'static str {
+        match &self.settings {
+            Err(_) => "unknown",
+            Ok(None) => "off",
+            Ok(Some(backup)) if backup.daily => "daily",
+            Ok(Some(_)) => "on demand",
+        }
+    }
+
+    /// Whether a backup is running, in words.
+    #[must_use]
+    pub fn running_words(&self) -> String {
+        match &self.running {
+            Ok(true) => "yes".to_string(),
+            Ok(false) => "no".to_string(),
+            Err(error) => format!("can't be checked: {error}"),
+        }
     }
 }
 

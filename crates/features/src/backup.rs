@@ -449,7 +449,7 @@ pub fn last_failure(data_dir: &Path) -> io::Result<Option<(i64, String)>> {
 
 /// The complete sets in a backup folder, for the status.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Found {
+pub struct Sets {
     /// How many there are.
     pub count: usize,
     /// The newest, `None` when there is none.
@@ -470,7 +470,7 @@ pub struct Newest {
 /// # Errors
 ///
 /// When `dir` or the newest set's folder can't be read: a NAS that isn't mounted.
-pub fn found(dir: &Path) -> io::Result<Found> {
+pub fn found(dir: &Path) -> io::Result<Sets> {
     let sets = sets(dir)?;
     let newest = match sets.last() {
         None => None,
@@ -482,7 +482,7 @@ pub fn found(dir: &Path) -> io::Result<Found> {
             Some(Newest { at: set.at, bytes })
         }
     };
-    Ok(Found {
+    Ok(Sets {
         count: sets.len(),
         newest,
     })
