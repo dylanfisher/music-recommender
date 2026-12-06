@@ -337,9 +337,9 @@ library between requests, from the stored list, the catalog and the replies so f
 
 ### The status page
 
-`http://<mbp2021>:7878/status`, one read-only page for the owner's browser on any Mac on the
-LAN, open without a sign-in. It reloads itself every 30 seconds and
-has one section per part of the service, each added by the phase that builds that part:
+`http://<mbp2021>:7878/status`, one page for the owner's browser on any Mac on the LAN, open
+without a sign-in. It reloads itself every 30 seconds and has one section per part of the
+service, each added by the phase that builds that part:
 
 - **Community sync:** library and candidate releases fetched, queued, failed, gone and due for
   refresh; running, paused or yielding to the player; requests in the last hour; the last
@@ -352,6 +352,11 @@ has one section per part of the service, each added by the phase that builds tha
   the requests waiting in each tier, the next 10 the sync sends with their tier and priority,
   and the last 10 fetched with their title, rating and owners, each linked to Discogs.
 - **Downloads** (phase 5): jobs by state.
+- **Backups** (phase 13): off, on demand or daily, the folder, the sets kept, the newest set's
+  age and size, whether one runs and the last failure; a link to `/status/backup`, a settings
+  page that saves the config's `[backup]` table, and a "Back up now" button. The page's only
+  changes to the service are these two forms, taken only from the page itself
+  ([ADR 0039](decisions/0039-backups.md), [ADR 0040](decisions/0040-status-page-forms.md)).
 
 The numbers come from the same status the `sync status` command prints and the player's
 status route returns, so the three never disagree.

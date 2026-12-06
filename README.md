@@ -37,6 +37,11 @@ data_dir = "/Users/you/music-recommender"    # an existing directory, absolute p
 [dumps]                                      # optional: the Discogs dumps
 dir = "/Users/you/mnt/music/discogs"         # the NAS folder that holds them, absolute path
 monthly = false                              # fetch and import each month's set; off when absent
+
+[backup]                                     # optional: the backups; the status page can set it
+dir = "/Volumes/NAS/music-recommender"       # an existing folder, usually on the NAS, absolute path
+daily = false                                # back up when the newest set is a day old; off when absent
+keep = 2                                     # complete sets kept; 2 when absent
 ```
 
 `data_dir` holds the community database, the catalog and their lock files. `[dumps]` turns on
@@ -49,6 +54,24 @@ in `~/Library/Application Support/music-recommender/bin/` and its log in
 `~/Library/Logs/music-recommender/serve.log`. The full list of keys is in
 `crates/config/src/lib.rs`.
 
+`[backup]` turns on the backups ([ADR 0039](docs/decisions/0039-backups.md)): a gzip of each
+database that can't be rebuilt (`community.sqlite`, `downloads.sqlite`, `feedback.sqlite`,
+`rediscover.sqlite`, those that exist) in a folder `backup-<UTC time>` in `dir`, the oldest past
+`keep` deleted. The status page's Backups section links to a settings page that saves the
+table to this file, the only change the service makes to it, and has a "Back up now" button
+([ADR 0040](docs/decisions/0040-status-page-forms.md)). The catalog, the scores and the kept
+profile aren't backed up: the service rebuilds them.
+
+**Restoring a set** is by hand; there is no restore command:
+
+1. Stop the agent: `./scripts/agent uninstall`.
+2. For each database to restore, delete its `-wal` and `-shm` in `data_dir`
+   (`community.sqlite-wal`, `community.sqlite-shm`): SQLite would otherwise apply the old
+   log to the restored file.
+3. Gunzip the set's file over it: `gunzip -c <dir>/backup-<time>/community.sqlite.gz >
+   <data_dir>/community.sqlite`.
+4. Start the agent: `./scripts/agent install`.
+
 ### Commands
 
 `./scripts/dev <command>` while working, or the installed binary:
@@ -60,13 +83,14 @@ in `~/Library/Application Support/music-recommender/bin/` and its log in
 | `evaluate [--seed N]` | Hides a tenth of the tagged albums, by candidate, scores the whole library's list in memory from the rest, and prints how many of the hidden ones it ranks in its top 100 and top 500, their median rank and the time it took. The same seed hides the same albums on a rerun; N picks another tenth, 1 by default. Reads the kept profile and the catalog and writes nothing ([ADR 0027](docs/decisions/0027-evaluation-split.md)). |
 | `sync [--limit N]` | Fetches ratings and have/want counts until done, paused, or N requests. Ctrl-C loses at most the request in flight. |
 | `sync pause`, `sync resume` | Stops every running sync after its reply in flight, or clears that. |
-| `sync status` | The library's, the candidates' and the sweep's lists' counts, whether a sync is running or yielding to the player, the requests of the last hour, the last error and the time left; then the dumps folder's newest set, whether an import is running, the catalog in use and a build in progress; then the scores lines, `scores:` for the list in use and `scores rebuilding:` for whether a rebuild is running. |
+| `sync status` | The library's, the candidates' and the sweep's lists' counts, whether a sync is running or yielding to the player, the requests of the last hour, the last error and the time left; then the dumps folder's newest set, whether an import is running, the catalog in use and a build in progress; then the scores lines, `scores:` for the list in use and `scores rebuilding:` for whether a rebuild is running; then the backups: when they run, the folder, the newest set's age and size, whether one is running and the last failure. |
 | `downloads add <snapshot.json> [--format P]` | Queues a release for Soulseek from its snapshot ([its shape](docs/api.md#post-v1downloadscreate)); P is `flac` (the default), `lossless`, `mp3_320` or `any`. |
 | `downloads list`, `downloads status <id>` | Every job, one a line; one job as the API shows it. |
 | `downloads retry <id> [--format P]`, `downloads cancel <id>` | Retries a job that wasn't found or failed; cancels one and deletes its files. |
 | `dumps fetch` | Downloads the newest set of Discogs dumps from data.discogs.com into `[dumps]` `dir` when it is newer than the newest complete set there: one request at a time, each file under a hidden `.part` name until it matches the set's CHECKSUM. It deletes no set, and downloads nothing while the newest complete set there isn't imported yet. |
 | `dumps import` | Builds the catalog from the newest complete set of Discogs dumps in `[dumps]` `dir`, read in place, and swaps it in; an interrupted import resumes where its last commit ended. Builds nothing when the catalog is from that set already. Then, either way, deletes the sets older than that one from `dir`, keeping it and any newer set. |
-| `serve` | What the launch agent runs: the player's API and the status page (`http://<host>:7878/status`, open without a sign-in) on `api_port` (7878 by default), the downloads when the config has `[slskd]` and `[staging]`, with `[dumps]` `monthly = true` a `dumps fetch` and a `dumps import` once a day (an hour after one fails), and the sync whenever there is work, looking for it every 15 seconds. |
+| `backup` | Backs up now with the config's `[backup]` table: a new set in `dir`, then the sets past `keep` deleted. Prints one line, and fails without the table or when `dir` isn't there; it never creates `dir`. |
+| `serve` | What the launch agent runs: the player's API and the status page (`http://<host>:7878/status`, open without a sign-in) on `api_port` (7878 by default), the downloads when the config has `[slskd]` and `[staging]`, with `[dumps]` `monthly = true` a `dumps fetch` and a `dumps import` once a day (an hour after one fails), a backup when the newest set is a day old with `[backup]` `daily = true` (an hour after one fails) or when the status page asks, and the sync whenever there is work, looking for it every 15 seconds. |
 
 ## What's here
 
