@@ -24,7 +24,8 @@ impl Tab {
     /// The tabs in the order they show.
     const ALL: [Self; 2] = [Self::Status, Self::Backups];
 
-    /// The tab's name, which is also its page's heading.
+    /// The tab's name, in the navigation and the page's title. The backups' card on the
+    /// status page is titled with its tab's name too.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Status => "Status",
@@ -178,6 +179,9 @@ mod tests {
             assert!(!page.contains("<script"), "{page}");
             assert!(!page.contains("<link"), "{page}");
             assert!(!page.contains("url("), "{page}");
+            // Functions the oldest Mac's Safari (macOS 12) doesn't read.
+            assert!(!page.contains("color-mix("), "{page}");
+            assert!(!page.contains("oklch("), "{page}");
         }
     }
 }

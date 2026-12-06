@@ -23,7 +23,8 @@ the oldest Mac's browser with nothing fetched from outside the LAN.
   shadcn's neutral theme: its colors for background, foreground, card, muted, border, input,
   primary and destructive, its 0.625rem radius, 14 px text, and its components' shapes: card,
   badge, table, tabs, alert, label, input, checkbox and button. The colors are written as hex,
-  not shadcn's `oklch()`, which older browsers don't read.
+  not shadcn's `oklch()`, and without `color-mix()`: the Safari of macOS 12, the oldest Mac's,
+  reads neither.
 - **Inline, with nothing fetched.** The stylesheet is compiled into the binary with
   `include_str!` and written into each page's `<style>`. No font is loaded: the type is the
   system's sans-serif. No JavaScript, as before.
@@ -37,7 +38,9 @@ the oldest Mac's browser with nothing fetched from outside the LAN.
   header instead of rows. The sync's last error is an alert when there is one, and a row
   saying "none" otherwise. Counts are tables with the numbers right-aligned; the requests
   next up and fetched last are rows with their details at the right. Every fact the page
-  showed before is still on it.
+  showed before can still be read from it, three of them from a badge in place of a row: the
+  sync shows "Paused" only while paused and "Running" or "Not running", and the backups'
+  mode is its card's badge.
 - **The settings page.** The form's fields are labeled inputs with a line of help under
   each, a refusal is an alert above the card, and a refused form is its own page with the
   alert and the tabs to go back by.
