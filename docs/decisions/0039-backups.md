@@ -33,8 +33,11 @@ in [ADR 0040](0040-status-page-forms.md).
   restart, and config is still read in one crate only.
 - **Writing it back.** `config::save_backup` is the one change the service makes to its
   config file. It removes the lines of an existing `[backup]` table, from its header line to
-  the next header line or the end, and writes the new table at the end with all three keys;
-  every other byte stays, so the owner's comments and order survive. The folder is written as
+  the line its last value ends on (the parser gives the value's end, so a multi-line string
+  is bounded), and writes the new table at the end with all three keys. Comments between the
+  table's keys go with it; every other byte stays, the comments above its header and the
+  blank lines and comments after its last key included, so the owner's comments and order
+  survive. The folder is written as
   a TOML string by the `toml` crate, escaped. `backup` in a form a line scan can't edit
   safely (dotted keys at the top level, an inline table, a header spelled `[ backup ]` or
   `["backup"]`) is refused with an error that names the file and says to write it as a

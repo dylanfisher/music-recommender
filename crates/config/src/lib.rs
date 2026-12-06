@@ -454,9 +454,10 @@ pub fn backup(path: &Path) -> Result<Option<Backup>, ConfigError> {
 static SAVING: Mutex<()> = Mutex::new(());
 
 /// Writes `backup` as the `[backup]` table of the config file at `path`. Only that table's
-/// text changes: the lines of an existing `[backup]` table, from its header to the next
-/// header or the end, are removed, every other byte stays as it was, and the new table goes
-/// at the end. The new text passes `load`'s checks before it replaces the file, as a
+/// text changes: the lines of an existing `[backup]` table, from its header to the line its
+/// last value ends on, are removed, comments between its keys with them; every other byte
+/// stays as it was, the comments above its header and the blank lines and comments after its
+/// last key included, and the new table goes at the end. The new text passes `load`'s checks before it replaces the file, as a
 /// temporary file in the same folder, created owner-only (0600), synced and renamed over
 /// the old one, so the file is never readable by others or half written.
 ///
@@ -484,16 +485,25 @@ fn with_backup(path: &Path, text: &str, backup: &Backup) -> Result<String, Confi
     };
     let mut old = parse(path, text)?;
     let had = old.remove(BACKUP).is_some();
+    // Where the table's last value ends: a line that starts before it is the table's, even
+    // one that looks like a header or a comment inside a multi-line string.
+    let end = backup_end(text).unwrap_or(0);
     let mut kept = String::with_capacity(text.len());
-    let (mut inside, mut headers) = (false, 0);
+    let (mut inside, mut headers, mut start) = (false, 0, 0);
     for line in text.split_inclusive('\n') {
-        if is_header(line) {
+        if inside && start < end {
+            // The table's.
+        } else if is_header(line) {
             inside = is_backup_header(line);
             headers += usize::from(inside);
+        } else {
+            // Blank lines and comments after the last key belong to what follows.
+            inside = false;
         }
         if !inside {
             kept.push_str(line);
         }
+        start += line.len();
     }
     // Dotted keys or an inline table: `backup` is there without a header of its own.
     if had && headers == 0 {
@@ -523,6 +533,20 @@ fn with_backup(path: &Path, text: &str, backup: &Backup) -> Result<String, Confi
         return Err(not_editable());
     }
     Ok(kept)
+}
+
+/// The byte offset in `text` just past the `backup` table's last value, `None` when it has
+/// no such table or the table is empty.
+fn backup_end(text: &str) -> Option<usize> {
+    let document = toml::de::DeTable::parse(text).ok()?;
+    let (_, backup) = document
+        .get_ref()
+        .iter()
+        .find(|(key, _)| key.get_ref() == BACKUP)?;
+    match backup.get_ref() {
+        toml::de::DeValue::Table(table) => table.values().map(|value| value.span().end).max(),
+        _ => None,
+    }
 }
 
 /// Whether `line` is a table header: its first character after spaces is `[`.

@@ -645,9 +645,9 @@ fn saving_the_backup_replaces_the_table_where_it_was() {
     let path = write("save_replace", &before, 0o600);
     config::save_backup(&path, &backup_to("/new", false, 7)).unwrap();
     let after = fs::read_to_string(&path).unwrap();
-    // The old table's lines, from its header to the next one, are gone; every other line is
-    // as it was, and the new table is at the end.
-    let kept = before.replace("[backup]  # nightly\ndir = \"/old\"\nkeep = 9\n\n", "");
+    // The old table's lines, from its header to its last key, are gone; every other line,
+    // the blank one after it included, is as it was, and the new table is at the end.
+    let kept = before.replace("[backup]  # nightly\ndir = \"/old\"\nkeep = 9\n", "");
     let expected = format!("{kept}\n[backup]\ndir = \"/new\"\ndaily = false\nkeep = 7\n");
     assert_eq!(after, expected);
     let config = config::load(&path).unwrap();
@@ -656,6 +656,42 @@ fn saving_the_backup_replaces_the_table_where_it_was() {
     // Saved again, the file doesn't grow.
     config::save_backup(&path, &backup_to("/new", false, 7)).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+}
+
+#[test]
+fn saving_the_backup_keeps_the_comments_around_the_table_and_drops_those_in_it() {
+    let head = commented();
+    let table = "[backup]\n# where the sets go\ndir = '''\n/old\n[not a header]\n# not a comment'''\n\
+                 \n  # every night\ndaily = true\nkeep = 9 # nine\n";
+    let after_table = "\n# The downloads.\n# Both tables are needed.\n\n[slskd]\n";
+    let before = format!(
+        "{head}\n# Backups: see the README.\n{table}{after_table}\
+         url = \"http://127.0.0.1:5030\"\napi_key = \"{SLSKD_KEY}\"\n\
+         downloads_dir = \"/Users/someone/soulseek/downloads\"\n{STAGING}"
+    );
+    let path = write("save_comments", &before, 0o600);
+    assert_eq!(
+        config::backup(&path).unwrap().unwrap().dir,
+        PathBuf::from("/old\n[not a header]\n# not a comment")
+    );
+    config::save_backup(&path, &backup_to("/new", false, 7)).unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    // The comment above the header and the lines between the last key and the next table
+    // stay byte for byte; the comments inside the table go with it.
+    let kept = before.replace(table, "");
+    assert!(kept.contains("# Backups: see the README.\n\n# The downloads."));
+    let expected = format!("{kept}\n[backup]\ndir = \"/new\"\ndaily = false\nkeep = 7\n");
+    assert_eq!(after, expected);
+    // As the last table, a comment after its last key stays too.
+    let before = format!("{head}\n[backup]\ndir = \"/old\"\n# kept\n\n# also kept\n");
+    let path = write("save_comments_last", &before, 0o600);
+    config::save_backup(&path, &backup_to("/new", true, 2)).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        format!(
+            "{head}\n# kept\n\n# also kept\n\n[backup]\ndir = \"/new\"\ndaily = true\nkeep = 2\n"
+        )
+    );
 }
 
 #[test]
