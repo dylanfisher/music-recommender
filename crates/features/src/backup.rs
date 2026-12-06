@@ -191,9 +191,9 @@ pub fn run(config: &Config, clock: &dyn Clock) -> Result<Summary, BackupError> {
 }
 
 /// Backs up the databases in `data_dir` to a new set in `backup.dir`, named for the clock's
-/// time, then deletes all but the newest `backup.keep` sets. A failure is kept for the
-/// status, and a success deletes the last one kept; a backup refused because another one
-/// runs isn't a failure of a backup and isn't kept.
+/// time, then deletes all sets but that one and the newest `backup.keep - 1` of the others.
+/// A failure is kept for the status, and a success deletes the last one kept; a backup
+/// refused because another one runs isn't a failure of a backup and isn't kept.
 ///
 /// # Errors
 ///
@@ -268,7 +268,7 @@ fn attempt(data_dir: &Path, backup: &Backup, clock: &dyn Clock) -> Result<Summar
         let _ = remove_dir(&partial);
         return Err(BackupError::File(partial, error));
     }
-    let deleted = prune(dir, backup.keep)?;
+    let deleted = prune(dir, &name, backup.keep)?;
     Ok(Summary {
         set,
         files,
@@ -312,12 +312,16 @@ fn gzip(from: &Path, to: &Path) -> io::Result<u64> {
     Ok(file.metadata()?.len())
 }
 
-/// Deletes all but the newest `keep` complete sets in `dir`, and returns how many it
-/// deleted.
-fn prune(dir: &Path, keep: u32) -> Result<usize, BackupError> {
-    let sets = sets(dir).map_err(|error| BackupError::File(dir.to_path_buf(), error))?;
-    let keep = usize::try_from(keep).unwrap_or(usize::MAX);
-    let old = sets.len().saturating_sub(keep);
+/// Deletes all complete sets in `dir` but `written`, the set this run wrote, and the newest
+/// `keep - 1` of the others, and returns how many it deleted. `written` is kept whatever its
+/// name says: after the clock steps back it sorts older than a set already there.
+fn prune(dir: &Path, written: &str, keep: u32) -> Result<usize, BackupError> {
+    let mut sets = sets(dir).map_err(|error| BackupError::File(dir.to_path_buf(), error))?;
+    sets.retain(|set| set.name != written);
+    let others = usize::try_from(keep)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(1);
+    let old = sets.len().saturating_sub(others);
     for set in &sets[..old] {
         let path = dir.join(&set.name);
         fs::remove_dir_all(&path).map_err(|error| BackupError::Prune(path, error))?;

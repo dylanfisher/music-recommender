@@ -304,6 +304,24 @@ fn keeps_the_newest_sets_and_leaves_every_other_name_alone() {
 }
 
 #[test]
+fn the_set_just_written_is_kept_when_the_clock_has_stepped_back() {
+    // The clock reads earlier than a set already there, so the new set's name sorts first.
+    let one = setup("clock-back", "keep = 1\n");
+    one.fixture();
+    old_set(&one.nas, "backup-2027-01-16T080000Z");
+    let summary = one.back_up(&FakeClock::new()).unwrap();
+    assert_eq!(names(&one.nas), [SET_AT_START]);
+    assert!(summary.to_string().contains("deleted 1 "), "{summary}");
+    // With two kept, the new set and the newest of the others stay.
+    let two = setup("clock-back-two", "keep = 2\n");
+    two.fixture();
+    old_set(&two.nas, "backup-2027-01-16T080000Z");
+    old_set(&two.nas, "backup-2027-01-17T080000Z");
+    two.back_up(&FakeClock::new()).unwrap();
+    assert_eq!(names(&two.nas), [SET_AT_START, "backup-2027-01-17T080000Z"]);
+}
+
+#[test]
 fn two_backups_at_once_exclude_each_other() {
     let setup = setup("busy", "");
     setup.fixture();

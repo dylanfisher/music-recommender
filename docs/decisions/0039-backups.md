@@ -71,7 +71,9 @@ in [ADR 0040](0040-status-page-forms.md).
   `.partial` set from a crashed run is deleted at the start of the next backup. The last
   success isn't stored: it is the newest complete set, read from the folder (its name gives
   the time, its files the size).
-- **Keeping.** After a set is complete, all but the newest `keep` complete sets are deleted.
+- **Keeping.** After a set is complete, it and the newest `keep - 1` of the other complete
+  sets are kept, and the rest deleted. The set just written is kept whatever its name says:
+  after the Mac's clock steps back, its name sorts older than a set already there.
   Only folders whose names match `backup-<time>` exactly (the time read back to the same name)
   are listed, counted or deleted, and `.partial` ones only as leftovers; anything else in
   `dir` is left alone. This is the only place the backup deletes outside the data directory.
