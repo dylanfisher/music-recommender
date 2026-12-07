@@ -100,8 +100,9 @@ pub enum ProfileError {
     /// The community database or the history of plays failed.
     Database(DatabaseError),
     /// The profile is kept, but what its albums' plays rose by couldn't be added to the
-    /// history ([`ProfileError::is_kept`]).
-    History(DatabaseError),
+    /// history ([`ProfileError::is_kept`]). Holds the history's error, and the keep's own
+    /// when it failed too, after the rename: the sync of the directory.
+    History(DatabaseError, Option<Box<ProfileError>>),
     /// The kept profile can't be written.
     Write(PathBuf, io::Error),
     /// The kept profile can't be swapped in, or it is kept but syncing its directory
@@ -130,10 +131,16 @@ impl fmt::Display for ProfileError {
                 write!(f, "{}: albums[{index}]: {problem}", path.display())
             }
             Self::Database(error) => error.fmt(f),
-            Self::History(error) => write!(
-                f,
-                "the profile is kept, but what its plays rose by isn't in the history: {error}"
-            ),
+            Self::History(error, unsynced) => {
+                if let Some(unsynced) = unsynced {
+                    write!(f, "{unsynced}; ")?;
+                }
+                write!(
+                    f,
+                    "the profile is kept, but what its plays rose by isn't in the history: \
+                     {error}"
+                )
+            }
             Self::Unparsed(refused) => write!(
                 f,
                 "kept profile {refused}; a new `profile load` or POST /v1/profile replaces it"
@@ -149,7 +156,7 @@ impl ProfileError {
     /// the sync after its rename failed, or the history's write after it.
     #[must_use]
     pub fn is_kept(&self) -> bool {
-        matches!(self, Self::Swap(error) if error.is_swapped()) || matches!(self, Self::History(_))
+        matches!(self, Self::Swap(error) if error.is_swapped()) || matches!(self, Self::History(..))
     }
 }
 
@@ -285,7 +292,21 @@ pub fn keep(profile: &Profile, data_dir: &Path, now: SystemTime) -> Result<(), P
     }
     let day = unix_seconds(now).div_euclid(DAY);
     let recorded = record(recording, previous.as_ref(), profile, day);
-    kept.and(recorded.map_err(ProfileError::History))
+    with_history(kept, recorded)
+}
+
+/// What a keep returns when the profile is in place, `kept` being `Ok` or
+/// [`ProfileError::is_kept`]: both its own error and the history's when both failed, as
+/// `profile load` reports a failed sync with a failed rebuild.
+fn with_history(
+    kept: Result<(), ProfileError>,
+    recorded: Result<(), DatabaseError>,
+) -> Result<(), ProfileError> {
+    match (kept, recorded) {
+        (kept, Ok(())) => kept,
+        (Ok(()), Err(error)) => Err(ProfileError::History(error, None)),
+        (Err(unsynced), Err(error)) => Err(ProfileError::History(error, Some(Box::new(unsynced)))),
+    }
 }
 
 /// Adds what each album of `next` rose by since `previous` to the history on `day`, and
@@ -434,4 +455,37 @@ pub fn queue(profile: &Profile, config: &Config) -> Result<Queued, ProfileError>
         with_id: ids.len(),
         added,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use catalog::history::History;
+    use catalog::swap::SwapError;
+
+    use super::{ProfileError, with_history};
+
+    #[test]
+    fn a_failed_sync_and_a_failed_history_are_both_reported() {
+        let unsynced = || {
+            Err(ProfileError::Swap(SwapError::Unsynced(
+                "profile.json".into(),
+                std::io::Error::other("disk gone"),
+            )))
+        };
+        // A history that can't be opened, for its error: no such directory.
+        let failed = || History::open(Path::new("/no/such/data/dir")).map(|_| ());
+        let error = with_history(unsynced(), failed()).unwrap_err();
+        assert!(error.is_kept());
+        let message = error.to_string();
+        assert!(message.contains("disk gone"), "{message}");
+        assert!(message.contains("isn't in the history"), "{message}");
+        let error = with_history(Ok(()), failed()).unwrap_err();
+        assert!(matches!(error, ProfileError::History(_, None)), "{error}");
+        assert!(matches!(
+            with_history(unsynced(), Ok(())),
+            Err(ProfileError::Swap(_))
+        ));
+    }
 }
