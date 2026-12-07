@@ -52,7 +52,7 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         .albums(&Filter::default(), false, Sort::Score, 0, today::POOL)
         .map_err(|error| error.to_string())?
         .items;
-    let shown: Vec<&Listed> = pool.iter().take(SHOWN).collect();
+    let shown = &pool[..pool.len().min(SHOWN)];
     // One reading of the clock, so the date shown is the draw's across midnight.
     let now = clock.now();
     let date = today::date(now);
@@ -61,9 +61,11 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         .albums(&Filter::default(), true, Sort::Score, 0, MISSING)
         .map_err(|error| error.to_string())?
         .items;
-    let missing: Vec<&Listed> = lacking.iter().collect();
-    let values = values(config, shown.iter().chain(&drawn).chain(&missing).copied())?;
-    let today = albums(
+    let values = values(
+        config,
+        shown.iter().chain(drawn.iter().copied()).chain(&lacking),
+    )?;
+    let today_card = albums(
         "today",
         "Today",
         &format!(
@@ -72,30 +74,30 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
             today::DRAWN,
             today::POOL
         ),
-        &drawn,
+        drawn.iter().copied(),
         &values,
     );
-    let list = albums(
+    let list_card = albums(
         "list",
         "Recommended",
         &format!(
             "The first {SHOWN} albums of the library's list, best first: at most 3 of an \
              artist and of a label, and none you marked."
         ),
-        &shown,
+        shown,
         &values,
     );
-    let missing = albums(
+    let missing_card = albums(
         "missing",
         "Missing",
         &format!(
             "The first {MISSING} albums of the list by artists the library has, which it \
              doesn't have."
         ),
-        &missing,
+        &lacking,
         &values,
     );
-    Ok(today + &list + &missing)
+    Ok(today_card + &list_card + &missing_card)
 }
 
 /// The card for a list that isn't there to show, in the words `POST /v1/recommendations`
@@ -134,20 +136,20 @@ fn values<'a>(
 }
 
 /// A card `id` titled `title` holding `albums` as rows, each with its values from `values`.
-fn albums(
+fn albums<'a>(
     id: &str,
     title: &str,
     description: &str,
-    albums: &[&Listed],
+    albums: impl IntoIterator<Item = &'a Listed>,
     values: &HashMap<u64, Values>,
 ) -> String {
-    let body = if albums.is_empty() {
+    let rows: String = albums
+        .into_iter()
+        .map(|album| row(album, album.representative.and_then(|id| values.get(&id))))
+        .collect();
+    let body = if rows.is_empty() {
         "<p class=\"muted\">No albums.</p>\n".to_string()
     } else {
-        let rows: String = albums
-            .iter()
-            .map(|album| row(album, album.representative.and_then(|id| values.get(&id))))
-            .collect();
         format!("<ol class=\"rows albums\">\n{rows}</ol>\n")
     };
     page::card(id, title, description, "", &body)
