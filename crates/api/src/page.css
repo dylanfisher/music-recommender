@@ -66,6 +66,15 @@ code { font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; }
   .tabs a[aria-current] { background: var(--input); }
 }
 
+/* Sub-tabs: the pages of one tab, as a line under the tabs */
+.subtabs { display: flex; flex-wrap: wrap; gap: 0 1.25rem; border-bottom: 1px solid var(--border); }
+.subtabs a {
+  padding: 0.25rem 0 0.5rem; margin-bottom: -1px; border-bottom: 2px solid transparent;
+  font-weight: 500; text-decoration: none; color: var(--muted-foreground);
+}
+.subtabs a:hover { color: var(--foreground); }
+.subtabs a[aria-current] { color: var(--foreground); border-bottom-color: var(--foreground); }
+
 /* Card */
 .card {
   background: var(--card); border: 1px solid var(--border);
@@ -140,7 +149,8 @@ label { font-weight: 500; line-height: 1; }
   .input { background: rgba(255, 255, 255, 0.045); }
 }
 .input-short { width: 6rem; }
-.input:focus-visible, .button:focus-visible, .checkbox:focus-visible, .tabs a:focus-visible {
+.input:focus-visible, .button:focus-visible, .checkbox:focus-visible, .tabs a:focus-visible,
+.subtabs a:focus-visible {
   outline: none; border-color: var(--muted-foreground); box-shadow: 0 0 0 3px var(--ring);
 }
 .check { display: flex; gap: 0.75rem; align-items: flex-start; }

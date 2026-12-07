@@ -114,9 +114,11 @@ pub(crate) fn answer(
     counted: &Counted,
 ) -> Reply {
     if request.page {
+        if let Some(view) = recommendations_page::View::at(&request.path) {
+            return recommendations_page::answer(view, config, clock);
+        }
         return match request.path.as_str() {
             backup::PATH => backup::page(config),
-            recommendations_page::PATH => recommendations_page::answer(config, clock),
             _ => status::answer(config, clock, counted),
         };
     }

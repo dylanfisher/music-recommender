@@ -1,9 +1,11 @@
-//! `GET /status/recommendations`: the library's recommendations for the owner's browser
-//! (ADR 0044), open without a sign-in as the status page is (ADR 0031), in the look `page`
-//! gives every page (ADR 0041). It reads the stored list through `features::list`, as
-//! `POST /v1/recommendations` does, and changes nothing.
+//! `GET /status/recommendations` and its sections' pages: the library's recommendations for
+//! the owner's browser (ADRs 0044 and 0046), open without a sign-in as the status page is
+//! (ADR 0031), in the look `page` gives every page (ADR 0041). The overview shows the head of
+//! each section and a page below it shows one section whole. They read the stored list
+//! through `features::list`, as `POST /v1/recommendations` does, and change nothing.
 
 use std::collections::HashMap;
+use std::time::SystemTime;
 
 use config::Config;
 use features::clock::Clock;
@@ -17,90 +19,219 @@ use features::today;
 use crate::page::{self, Tab, escape};
 use crate::reply::Reply;
 
-/// The page's path.
+/// The overview's path. Each section's page is below it, at `PATH/<segment>`.
 pub(crate) const PATH: &str = "/status/recommendations";
 
-/// How many of the list's albums the page shows, from the top of the day's pool.
+/// How many of each section's albums the overview shows.
+const HEAD: usize = 5;
+
+/// How many of the list's albums the Recommended page shows, from the top of the day's pool.
 const SHOWN: usize = 100;
 const _: () = assert!(SHOWN <= today::POOL);
 
-/// How many of the list's missing albums, by the library's artists, the page shows.
+/// How many of the list's missing albums, by the library's artists, the Missing page shows.
 const MISSING: usize = 25;
 
-/// Answers `GET /status/recommendations` with the page: the list's albums, or why there is
-/// no list, with a 200; a list that can't be read is a 500 with the error.
-pub(crate) fn answer(config: &Config, clock: &dyn Clock) -> Reply {
-    let (code, body) = match sections(config, clock) {
-        Ok(body) => (200, body),
+/// A section of the recommendations: a card of the overview and a page of its own. The
+/// sub-tabs, the paths a GET reaches, the routes and the overview all take the sections from
+/// `ALL`, so a new section is a variant, its place in `ALL` and its arms here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Section {
+    Today,
+    Recommended,
+    Missing,
+}
+
+impl Section {
+    /// The sections in the order the sub-tabs and the overview show them.
+    const ALL: [Self; 3] = [Self::Today, Self::Recommended, Self::Missing];
+
+    /// The last part of its page's path, and its card's id.
+    fn segment(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Recommended => "recommended",
+            Self::Missing => "missing",
+        }
+    }
+
+    /// Its name, in the sub-tabs and as its card's title.
+    fn title(self) -> &'static str {
+        match self {
+            Self::Today => "Today",
+            Self::Recommended => "Recommended",
+            Self::Missing => "Missing",
+        }
+    }
+
+    /// What its card says it holds, for the day `date`.
+    fn description(self, date: &str) -> String {
+        match self {
+            Self::Today => format!(
+                "Up to {} albums drawn for {date} (UTC) from the first {} of the list, the \
+                 higher places more often, one an artist and two a label. Another draw \
+                 tomorrow.",
+                today::DRAWN,
+                today::POOL
+            ),
+            Self::Recommended => format!(
+                "The first {SHOWN} albums of the library's list, best first: at most 3 of an \
+                 artist and of a label, and none you marked."
+            ),
+            Self::Missing => format!(
+                "The first {MISSING} albums of the list by artists the library has, which it \
+                 doesn't have."
+            ),
+        }
+    }
+
+    /// Its first `limit` albums of `list`, the day's draw for the time `now`. Each section
+    /// reads only what it shows, but Today, which draws from the whole pool.
+    fn albums(self, list: &List, now: SystemTime, limit: usize) -> Result<Vec<Listed>, String> {
+        let read = |missing, limit| {
+            list.albums(&Filter::default(), missing, Sort::Score, 0, limit)
+                .map(|page| page.items)
+                .map_err(|error| error.to_string())
+        };
+        match self {
+            Self::Today => {
+                let pool = read(false, today::POOL)?;
+                Ok(today::draw(&pool, now)
+                    .into_iter()
+                    .take(limit)
+                    .cloned()
+                    .collect())
+            }
+            Self::Recommended => read(false, limit),
+            Self::Missing => read(true, limit),
+        }
+    }
+
+    /// How many albums its page shows.
+    fn shown(self) -> usize {
+        match self {
+            Self::Today => today::DRAWN,
+            Self::Recommended => SHOWN,
+            Self::Missing => MISSING,
+        }
+    }
+
+    fn path(self) -> String {
+        format!("{PATH}/{}", self.segment())
+    }
+}
+
+/// One of the recommendations' pages: the overview, or a section's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Overview,
+    Section(Section),
+}
+
+impl View {
+    /// The pages in the sub-tabs' order.
+    fn all() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Overview).chain(Section::ALL.map(Self::Section))
+    }
+
+    /// The page at `path`, matched whole, if there is one.
+    pub(crate) fn at(path: &str) -> Option<Self> {
+        Self::all().find(|view| view.path() == path)
+    }
+
+    fn path(self) -> String {
+        match self {
+            Self::Overview => PATH.to_string(),
+            Self::Section(section) => section.path(),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Section(section) => section.title(),
+        }
+    }
+}
+
+/// The pages' paths, the overview's first.
+pub(crate) fn paths() -> impl Iterator<Item = String> {
+    View::all().map(View::path)
+}
+
+/// Whether `path` is below the overview's, where a GET of a page that isn't there is a 404.
+pub(crate) fn is_below(path: &str) -> bool {
+    path.strip_prefix(PATH)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Answers a GET of `view` with its page: the albums, or why there is no list, with a 200;
+/// a list that can't be read is a 500 with the error. The sub-tabs are on each.
+pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
+    let (code, cards) = match cards(view, config, clock) {
+        Ok(cards) => (200, cards),
         Err(error) => (
             500,
             page::alert("The recommendations couldn't be read", &error),
         ),
     };
-    Reply::html(code, vec![], page::document(Tab::Recommendations, &body))
+    let tabs = page::sub_tabs(
+        Tab::Recommendations.name(),
+        View::all().map(|other| (other.path(), other.name(), other == view)),
+    );
+    Reply::html(
+        code,
+        vec![],
+        page::document(Tab::Recommendations, &(tabs + &cards)),
+    )
 }
 
-/// The page's cards, or the error that stopped the read.
-fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
+/// The page's cards, or the error that stopped the read: each section's head on the
+/// overview, with a link to its page; on a section's page, all it shows.
+fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, String> {
     let list = match List::open(config, clock, &Of::Library, &mut |line| println!("{line}")) {
         Ok(list) => list,
         Err(error) => return state(&error).ok_or_else(|| error.to_string()),
     };
-    // The list shown is the top of the pool the day's albums are drawn from.
-    let pool = list
-        .albums(&Filter::default(), false, Sort::Score, 0, today::POOL)
-        .map_err(|error| error.to_string())?
-        .items;
-    let shown = &pool[..pool.len().min(SHOWN)];
     // One reading of the clock, so the date shown is the draw's across midnight.
     let now = clock.now();
     let date = today::date(now);
-    let drawn = today::draw(&pool, now);
-    let lacking = list
-        .albums(&Filter::default(), true, Sort::Score, 0, MISSING)
-        .map_err(|error| error.to_string())?
-        .items;
-    // The day's and the shown albums are all in the pool.
+    let sections: Vec<(Section, Vec<Listed>)> = match view {
+        View::Overview => Section::ALL
+            .iter()
+            .map(|&section| Ok((section, section.albums(&list, now, HEAD)?)))
+            .collect::<Result<_, String>>()?,
+        View::Section(section) => vec![(section, section.albums(&list, now, section.shown())?)],
+    };
     let stored = community::stored_by_id(
         &config.data_dir,
-        pool.iter()
-            .chain(&lacking)
+        sections
+            .iter()
+            .flat_map(|(_, albums)| albums)
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
-    let today_card = albums(
-        "today",
-        "Today",
-        &format!(
-            "Up to {} albums drawn for {date} (UTC) from the first {} of the list, the higher \
-             places more often, one an artist and two a label. Another draw tomorrow.",
-            today::DRAWN,
-            today::POOL
-        ),
-        drawn.iter().copied(),
-        &stored,
-    );
-    let list_card = albums(
-        "list",
-        "Recommended",
-        &format!(
-            "The first {SHOWN} albums of the library's list, best first: at most 3 of an \
-             artist and of a label, and none you marked."
-        ),
-        shown,
-        &stored,
-    );
-    let missing_card = albums(
-        "missing",
-        "Missing",
-        &format!(
-            "The first {MISSING} albums of the list by artists the library has, which it \
-             doesn't have."
-        ),
-        &lacking,
-        &stored,
-    );
-    Ok(today_card + &list_card + &missing_card)
+    Ok(sections
+        .iter()
+        .map(|(section, shown)| {
+            let see_all = if view == View::Overview {
+                format!(
+                    "<a class=\"button button-outline button-sm\" href=\"{}\">See all</a>",
+                    section.path()
+                )
+            } else {
+                String::new()
+            };
+            albums(
+                section.segment(),
+                section.title(),
+                &section.description(&date),
+                &see_all,
+                shown,
+                &stored,
+            )
+        })
+        .collect())
 }
 
 /// The card for a list that isn't there to show, in the words `POST /v1/recommendations`
@@ -123,12 +254,13 @@ fn state(error: &ListError) -> Option<String> {
     ))
 }
 
-/// A card `id` titled `title` holding `albums` as rows, each with the community values of
-/// its representative in `stored`.
+/// A card `id` titled `title`, with `actions` at the right of its header, holding `albums`
+/// as rows, each with the community values of its representative in `stored`.
 fn albums<'a>(
     id: &str,
     title: &str,
     description: &str,
+    actions: &str,
     albums: impl IntoIterator<Item = &'a Listed>,
     stored: &HashMap<u64, Stored>,
 ) -> String {
@@ -147,7 +279,7 @@ fn albums<'a>(
     } else {
         format!("<ol class=\"rows albums\">\n{rows}</ol>\n")
     };
-    page::card(id, title, description, "", &body)
+    page::card(id, title, description, actions, &body)
 }
 
 /// One album as a row: its rank in the list, its title linked to its Discogs page and its

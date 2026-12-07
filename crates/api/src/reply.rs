@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 use serde_json::{Map, Value, json};
 
-use crate::request::{METHOD, PAGES};
+use crate::request::{METHOD, pages};
 
 const JSON: &str = "application/json";
 const HTML: &str = "text/html; charset=utf-8";
@@ -136,7 +136,7 @@ impl From<Refusal> for Reply {
                 "method_not_allowed",
                 format!(
                     "every route takes {METHOD} but the pages, GET {}",
-                    PAGES.join(", GET ")
+                    pages().collect::<Vec<_>>().join(", GET ")
                 ),
                 vec![("Allow", allow)],
             ),

@@ -1,8 +1,9 @@
-//! `GET /status/recommendations` over real `TcpStream`s on `127.0.0.1`, against the sources
-//! crate's fixture set imported and scored as `profile load` scores it: the stored list's
-//! albums, each linked to Discogs, in the order `POST /v1/recommendations` gives them; the
-//! escaping; the states with no list; and which requests take the page's path. The budget
-//! is measured on ADR 0022's generated set.
+//! `GET /status/recommendations` and its sections' pages over real `TcpStream`s on
+//! `127.0.0.1`, against the sources crate's fixture set imported and scored as `profile load`
+//! scores it: the stored list's albums, each linked to Discogs, in the order
+//! `POST /v1/recommendations` gives them; the overview's heads of the sections and the
+//! sub-tabs; the escaping; the states with no list; and which requests take the pages' paths.
+//! The budget is measured on ADR 0022's generated set.
 
 #[path = "support/client.rs"]
 mod client;
@@ -35,6 +36,20 @@ use features::today;
 use serde_json::json;
 
 const PATH: &str = "/status/recommendations";
+const TODAY: &str = "/status/recommendations/today";
+const RECOMMENDED: &str = "/status/recommendations/recommended";
+const MISSING: &str = "/status/recommendations/missing";
+
+/// The overview and each section's page, in the sub-tabs' order, with their names there.
+const PAGES: [(&str, &str); 4] = [
+    (PATH, "Overview"),
+    (TODAY, "Today"),
+    (RECOMMENDED, "Recommended"),
+    (MISSING, "Missing"),
+];
+
+/// How many of each section's albums the overview shows.
+const HEAD: usize = 5;
 const HTML: &str = "text/html; charset=utf-8";
 
 /// A title holding every character the page has to escape.
@@ -181,10 +196,10 @@ fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<Fa
     (addr, clock, config::load(&path).unwrap())
 }
 
-/// The page, which must be a 200.
-fn page(addr: SocketAddr) -> String {
-    let page = fetch(addr, &get_with(PATH, &[]));
-    assert_eq!(page.status, 200, "{page:?}");
+/// The page at `path`, which must be a 200.
+fn page(addr: SocketAddr, path: &str) -> String {
+    let page = fetch(addr, &get_with(path, &[]));
+    assert_eq!(page.status, 200, "{path}: {page:?}");
     assert_eq!(page.header("content-type"), Some(HTML));
     assert_eq!(page.header("cache-control"), Some("no-store"));
     page.body
@@ -197,6 +212,38 @@ fn card<'a>(page: &'a str, id: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no card {id}\n{page}"));
     let end = start + page[start..].find("</section>").unwrap();
     &page[start..end]
+}
+
+/// The cards of `page`, by id, in order.
+fn cards(page: &str) -> Vec<&str> {
+    page.split("<section class=\"card\" id=\"")
+        .skip(1)
+        .map(|rest| rest.split_once('"').unwrap().0)
+        .collect()
+}
+
+/// The links of `page`'s sub-tabs, in order, as (path, name, marked as the page open).
+fn sub_tabs(page: &str) -> Vec<(String, String, bool)> {
+    let start = page
+        .find("<nav class=\"subtabs\"")
+        .unwrap_or_else(|| panic!("no sub-tabs\n{page}"));
+    let nav = &page[start..start + page[start..].find("</nav>").unwrap()];
+    nav.split("<a href=\"")
+        .skip(1)
+        .map(|rest| {
+            let (path, rest) = rest.split_once('"').unwrap();
+            let (attributes, rest) = rest.split_once('>').unwrap();
+            let (name, _) = rest.split_once("</a>").unwrap();
+            // The pages' own navigation stays in the tab.
+            assert!(!attributes.contains("target"), "{nav}");
+            let current = match attributes {
+                "" => false,
+                " aria-current=\"page\"" => true,
+                other => panic!("{other}\n{nav}"),
+            };
+            (path.to_string(), name.to_string(), current)
+        })
+        .collect()
 }
 
 /// The Discogs links in `html`, in order, as (kind, id).
@@ -231,7 +278,7 @@ fn listed(addr: SocketAddr, missing: bool, limit: usize) -> Vec<(String, u64)> {
 }
 
 #[test]
-fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
+fn the_recommended_page_shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
     let (addr, _, config) = server("list", &Setup::Scored, None);
     let mut db = Community::open(&config.data_dir).unwrap();
     db.queue_releases(&[2003], Tier::Ratings).unwrap();
@@ -245,22 +292,12 @@ fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
     };
     db.record(2003, values, "{}", 1_794_060_000).unwrap();
     drop(db);
-    let body = page(addr);
-    assert!(body.starts_with("<!doctype html>"), "{body}");
-    assert!(
-        body.contains(
-            "<a href=\"/status/recommendations\" aria-current=\"page\">Recommendations</a>"
-        ),
-        "{body}"
-    );
-    // It has nothing to fill in and nothing that changes, so it doesn't reload itself.
-    assert!(!body.contains("http-equiv"), "{body}");
-    assert!(!body.contains("<form"), "{body}");
-    assert!(!body.contains(support::PLAYER_TOKEN), "{body}");
-
-    let list = card(&body, "list");
+    let body = page(addr, RECOMMENDED);
+    assert_eq!(cards(&body), ["recommended"], "{body}");
+    let list = card(&body, "recommended");
     let expected = listed(addr, false, 100);
-    assert_ne!(expected.len(), 0);
+    // More than the overview's head, so the page shows more than the overview does.
+    assert!(expected.len() > HEAD, "{expected:?}");
     assert_eq!(links(list), expected, "{list}");
     // A master links to its master page, a release without one to its release page, each
     // in a new tab.
@@ -312,36 +349,30 @@ fn drawn(config: &Config, clock: &FakeClock) -> Vec<(String, u64)> {
 }
 
 #[test]
-fn today_shows_the_albums_drawn_for_the_utc_date_above_the_list() {
+fn the_today_page_shows_the_albums_drawn_for_the_utc_date() {
     let (addr, clock, config) = server("today", &Setup::Scored, None);
-    let body = page(addr);
+    let body = page(addr, TODAY);
+    assert_eq!(cards(&body), ["today"], "{body}");
     let today = card(&body, "today");
-    assert!(
-        body.find("id=\"today\"").unwrap() < body.find("id=\"list\"").unwrap(),
-        "{body}"
-    );
     assert!(today.contains("2027-01-15"), "{today}");
     let expected = drawn(&config, &clock);
     assert_ne!(expected.len(), 0);
     assert_eq!(links(today), expected, "{today}");
     // The same all day; the next day's is drawn for its date.
-    assert_eq!(links(card(&page(addr), "today")), expected);
+    assert_eq!(links(card(&page(addr, TODAY), "today")), expected);
     clock.sleep(Duration::from_hours(24));
-    let body = page(addr);
+    let body = page(addr, TODAY);
     let tomorrow = card(&body, "today");
     assert!(tomorrow.contains("2027-01-16"), "{tomorrow}");
     assert_eq!(links(tomorrow), drawn(&config, &clock), "{tomorrow}");
 }
 
 #[test]
-fn shows_the_missing_albums_of_the_library_s_artists_below_the_list() {
+fn the_missing_page_shows_the_missing_albums_of_the_library_s_artists() {
     let (addr, _, _) = server("missing", &Setup::Scored, None);
-    let body = page(addr);
+    let body = page(addr, MISSING);
+    assert_eq!(cards(&body), ["missing"], "{body}");
     let missing = card(&body, "missing");
-    assert!(
-        body.find("id=\"list\"").unwrap() < body.find("id=\"missing\"").unwrap(),
-        "{body}"
-    );
     // Cora Seed's other albums, in the route's order with `missing`.
     let expected = listed(addr, true, 25);
     assert_eq!(
@@ -355,7 +386,7 @@ fn shows_the_missing_albums_of_the_library_s_artists_below_the_list() {
 #[test]
 fn escapes_text_from_the_catalog() {
     let (addr, _, _) = server("escaped", &Setup::Scored, Some(HOSTILE));
-    let body = page(addr);
+    let body = page(addr, RECOMMENDED);
     let escaped = "&lt;script&gt;alert(1)&lt;/script&gt; &quot;double&quot; &#39;single&#39; \
                    &amp; more";
     assert!(
@@ -382,13 +413,17 @@ fn says_why_there_is_no_list_and_changes_nothing() {
     for (n, (setup, title, words)) in cases.into_iter().enumerate() {
         let (addr, _, config) = server(&format!("state-{n}"), &setup, None);
         let before = support::files(&config.data_dir);
-        let body = page(addr);
-        assert!(
-            body.contains(&format!("<h2>{title}</h2>")),
-            "{title}\n{body}"
-        );
-        assert!(body.contains(words), "{words}\n{body}");
-        assert!(!body.contains("id=\"list\""), "{body}");
+        for (path, _) in PAGES {
+            let body = page(addr, path);
+            assert_eq!(cards(&body), ["state"], "{path}\n{body}");
+            assert!(
+                body.contains(&format!("<h2>{title}</h2>")),
+                "{path}: {title}\n{body}"
+            );
+            assert!(body.contains(words), "{path}: {words}\n{body}");
+            // The sub-tabs still lead to the other pages.
+            assert_eq!(sub_tabs(&body).len(), PAGES.len(), "{body}");
+        }
         assert_eq!(support::files(&config.data_dir), before, "{title}");
     }
     // A profile changed since the list was scored, with no rebuild running.
@@ -397,18 +432,91 @@ fn says_why_there_is_no_list_and_changes_nothing() {
     changed.albums[0].plays += 1;
     profile::keep(&changed, &config.data_dir).unwrap();
     let before = support::files(&config.data_dir);
-    let body = page(addr);
-    assert!(body.contains("<h2>Out of date</h2>"), "{body}");
-    assert!(body.contains("no rebuild is running"), "{body}");
+    for (path, _) in PAGES {
+        let body = page(addr, path);
+        assert!(body.contains("<h2>Out of date</h2>"), "{path}\n{body}");
+        assert!(body.contains("no rebuild is running"), "{path}\n{body}");
+    }
     assert_eq!(support::files(&config.data_dir), before);
 }
 
 #[test]
-fn viewing_the_page_writes_nothing() {
+fn a_list_that_can_t_be_read_is_a_500_on_every_page() {
+    let (addr, _, config) = server("unreadable", &Setup::Scored, None);
+    // The community values are read for the albums shown on every page.
+    fs::write(config.data_dir.join("community.sqlite"), "not a database").unwrap();
+    for (path, _) in PAGES {
+        let page = fetch(addr, &get_with(path, &[]));
+        assert_eq!(page.status, 500, "{path}: {page:?}");
+        assert_eq!(page.header("content-type"), Some(HTML));
+        assert!(
+            page.body
+                .contains("The recommendations couldn&#39;t be read"),
+            "{path}\n{}",
+            page.body
+        );
+        assert_eq!(sub_tabs(&page.body).len(), PAGES.len(), "{}", page.body);
+    }
+}
+
+#[test]
+fn viewing_the_pages_writes_nothing() {
     let (addr, _, config) = server("read-only", &Setup::Scored, None);
     let before = support::files(&config.data_dir);
-    page(addr);
+    for (path, _) in PAGES {
+        page(addr, path);
+    }
     assert_eq!(support::files(&config.data_dir), before);
+}
+
+#[test]
+fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
+    let (addr, clock, config) = server("overview", &Setup::Scored, None);
+    let body = page(addr, PATH);
+    assert_eq!(cards(&body), ["today", "recommended", "missing"], "{body}");
+    let heads = [
+        ("today", TODAY, drawn(&config, &clock)),
+        ("recommended", RECOMMENDED, listed(addr, false, 100)),
+        ("missing", MISSING, listed(addr, true, 25)),
+    ];
+    for (id, path, all) in heads {
+        let card = card(&body, id);
+        let head = &all[..all.len().min(HEAD)];
+        assert_ne!(head.len(), 0, "{id}");
+        assert_eq!(links(card), head, "{card}");
+        // The link to the whole section, in the same tab.
+        let see_all = format!("<a class=\"button button-outline button-sm\" href=\"{path}\">");
+        assert!(card.contains(&see_all), "{see_all}\n{card}");
+    }
+}
+
+#[test]
+fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
+    let (addr, _, _) = server("sub-tabs", &Setup::Scored, None);
+    for (open, _) in PAGES {
+        let body = page(addr, open);
+        assert!(body.starts_with("<!doctype html>"), "{body}");
+        // The pages' tabs mark Recommendations on every one of its pages.
+        assert!(
+            body.contains(
+                "<a href=\"/status/recommendations\" aria-current=\"page\">Recommendations</a>"
+            ),
+            "{open}\n{body}"
+        );
+        let expected: Vec<(String, String, bool)> = PAGES
+            .iter()
+            .map(|&(path, name)| (path.to_string(), name.to_string(), path == open))
+            .collect();
+        assert_eq!(sub_tabs(&body), expected, "{open}");
+        // Below the pages' tabs, above the cards.
+        let nav = body.find("<nav class=\"subtabs\"").unwrap();
+        assert!(body.find("<nav class=\"tabs\">").unwrap() < nav, "{body}");
+        assert!(nav < body.find("<section").unwrap(), "{body}");
+        // Nothing to fill in and nothing that changes, so no page reloads itself.
+        assert!(!body.contains("http-equiv"), "{body}");
+        assert!(!body.contains("<form"), "{body}");
+        assert!(!body.contains(support::PLAYER_TOKEN), "{body}");
+    }
 }
 
 #[test]
@@ -418,30 +526,42 @@ fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
     let reply = send(addr, &post_with(PATH, &[], "{}"));
     assert_eq!(reply.status, 401, "{reply:?}");
     assert_eq!(send(addr, &post(PATH, "{}")).status, 404);
-    // The path is matched whole.
+    // The paths are matched whole: a GET of another path below the overview's is a page
+    // that isn't there, and any other GET the 405 every unknown path's GET is.
     for path in [
         "/status/recommendations/",
-        "/status/recommendations?x",
         "/status/recommendations/x",
+        "/status/recommendations/today/",
+        "/status/recommendations/today?x",
+        "/status/recommendations/Today",
     ] {
+        let reply = send(addr, &get_with(path, &[]));
+        assert_eq!(reply.status, 404, "{path}: {reply:?}");
+        assert_eq!(reply.code(), "not_found");
+    }
+    for path in ["/status/recommendations?x", "/status/recommendationsx"] {
         let reply = send(addr, &get_with(path, &[&bearer()]));
         assert_eq!(reply.status, 405, "{path}: {reply:?}");
         assert_eq!(reply.code(), "method_not_allowed");
         assert_eq!(reply.header("allow"), Some("POST"), "{path}");
     }
-    for method in ["HEAD", "PUT", "DELETE"] {
-        let raw = format!("{method} {PATH} HTTP/1.1\r\nHost: test\r\n\r\n");
-        let reply = send(addr, raw.as_bytes());
-        assert_eq!(reply.status, 405, "{method}: {reply:?}");
-        assert_eq!(reply.header("allow"), Some("GET"), "{method}");
+    for (path, _) in PAGES {
+        for method in ["HEAD", "PUT", "DELETE"] {
+            let raw = format!("{method} {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+            let reply = send(addr, raw.as_bytes());
+            assert_eq!(reply.status, 405, "{method} {path}: {reply:?}");
+            assert_eq!(reply.header("allow"), Some("GET"), "{method} {path}");
+        }
+        let with_body = get_with(path, &["Content-Length: 2"]);
+        let reply = send(addr, &[with_body, b"{}".to_vec()].concat());
+        assert_eq!(reply.status, 400, "{path}: {reply:?}");
+        assert_eq!(reply.code(), "bad_request");
     }
-    let with_body = get_with(PATH, &["Content-Length: 2"]);
-    let reply = send(addr, &[with_body, b"{}".to_vec()].concat());
-    assert_eq!(reply.status, 400, "{reply:?}");
-    assert_eq!(reply.code(), "bad_request");
+    // A POST to a section's page is a POST like any other too.
+    assert_eq!(send(addr, &post(TODAY, "{}")).status, 404);
 }
 
-/// The page's time and size on 1M generated releases scored from 4,000 seeds, as the
+/// Each page's time and size on 1M generated releases scored from 4,000 seeds, as the
 /// lists' budget has it. Run with
 /// `cargo test --release -p api --test recommendations_page -- --ignored budget --nocapture`.
 #[test]
@@ -486,19 +606,21 @@ fn budget_of_the_page_on_1m_generated_releases() {
         Requests::default(),
         SeedSlots::new(api::SEED_REQUESTS),
     );
-    let mut times = Vec::new();
-    let mut bytes = 0;
-    for _ in 0..20 {
-        let started = Instant::now();
-        let body = page(addr);
-        times.push(started.elapsed());
-        bytes = body.len();
-        assert!(body.contains("id=\"missing\""), "{body}");
+    for (path, _) in PAGES {
+        let mut times = Vec::new();
+        let mut bytes = 0;
+        for _ in 0..20 {
+            let started = Instant::now();
+            let body = page(addr, path);
+            times.push(started.elapsed());
+            bytes = body.len();
+            assert!(!body.contains("id=\"state\""), "{body}");
+        }
+        times.sort_unstable();
+        println!(
+            "{path}, 20 times: median {:?}, slowest {:?}, {bytes} bytes",
+            times[times.len() / 2],
+            times[times.len() - 1]
+        );
     }
-    times.sort_unstable();
-    println!(
-        "the page, 20 times: median {:?}, slowest {:?}, {bytes} bytes",
-        times[times.len() / 2],
-        times[times.len() - 1]
-    );
 }

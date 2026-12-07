@@ -55,14 +55,7 @@ pub(crate) fn document(tab: Tab, body: &str) -> String {
         String::new()
     };
     let tabs: String = Tab::ALL
-        .map(|other| {
-            let current = if other == tab {
-                " aria-current=\"page\""
-            } else {
-                ""
-            };
-            format!("<a href=\"{}\"{current}>{}</a>", other.path(), other.name())
-        })
+        .map(|other| tab_link(other.path(), other.name(), other == tab))
         .concat();
     let footer = if reload {
         format!("<footer>Reloads every {REFRESH_SECONDS} seconds.</footer>\n")
@@ -78,6 +71,31 @@ pub(crate) fn document(tab: Tab, body: &str) -> String {
          {body}{footer}</main>\n</body>\n</html>\n",
         tab.name()
     )
+}
+
+/// A link of a row of tabs to `path`, named `name`, marked when it is the page open. It
+/// stays in the tab, as the pages' own links do.
+fn tab_link(path: &str, name: &str, current: bool) -> String {
+    let current = if current {
+        " aria-current=\"page\""
+    } else {
+        ""
+    };
+    format!("<a href=\"{path}\"{current}>{name}</a>")
+}
+
+/// A second row of tabs, under the pages' tabs, for the pages of one tab: `tabs` are each
+/// one's path, its name and whether it is the page open. `label` names the row for a screen
+/// reader. It wraps on a narrow screen.
+pub(crate) fn sub_tabs<'a>(
+    label: &str,
+    tabs: impl IntoIterator<Item = (String, &'a str, bool)>,
+) -> String {
+    let links: String = tabs
+        .into_iter()
+        .map(|(path, name, current)| tab_link(&path, name, current))
+        .collect();
+    format!("<nav class=\"subtabs\" aria-label=\"{label}\">{links}</nav>\n")
 }
 
 /// A card: a section with `title`, a line under it saying what the section is, `actions`

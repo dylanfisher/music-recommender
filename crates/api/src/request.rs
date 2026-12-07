@@ -14,8 +14,14 @@ pub(crate) const METHOD: &str = "POST";
 /// The pages' method, for their paths alone (ADRs 0021 and 0040).
 const PAGE_METHOD: &str = "GET";
 
-/// The paths a GET reaches, each matched whole.
-pub(crate) const PAGES: [&str; 3] = [status::PATH, backup::PATH, recommendations_page::PATH];
+/// The paths a GET reaches, each matched whole: the status page, the backup settings and
+/// the recommendations' pages.
+pub(crate) fn pages() -> impl Iterator<Item = String> {
+    [status::PATH, backup::PATH]
+        .map(str::to_string)
+        .into_iter()
+        .chain(recommendations_page::paths())
+}
 
 /// The longest request line or header line, in bytes.
 const MAX_LINE: usize = 8 * 1024;
@@ -25,7 +31,7 @@ const MAX_HEADERS: usize = 64;
 /// A request read to its end.
 #[derive(Debug)]
 pub(crate) struct Request {
-    /// A GET of one of the `PAGES` rather than a POST: a browser's page, with no body.
+    /// A GET of one of the `pages` rather than a POST: a browser's page, with no body.
     pub(crate) page: bool,
     pub(crate) path: String,
     /// Names are lowercase.
@@ -200,7 +206,11 @@ pub(crate) fn read(
     }
     // The path is matched whole, as the routes match theirs: a query string makes another
     // path, which takes POST.
-    let page = method == PAGE_METHOD && PAGES.contains(&path.as_str());
+    let page = method == PAGE_METHOD && pages().any(|page| page == path);
+    if method == PAGE_METHOD && !page && recommendations_page::is_below(&path) {
+        // A link to a section the service doesn't have, or no longer has.
+        return Err(Refusal::NotFound.into());
+    }
     if method != METHOD && !page {
         return Err(Refusal::MethodNotAllowed(allowed(&path)).into());
     }
@@ -259,8 +269,8 @@ pub(crate) fn read(
 /// backup settings page GET and its form's POST, every other path POST.
 fn allowed(path: &str) -> &'static str {
     match path {
-        status::PATH | recommendations_page::PATH => PAGE_METHOD,
         backup::PATH => "GET, POST",
+        _ if pages().any(|page| page == path) => PAGE_METHOD,
         _ => METHOD,
     }
 }
