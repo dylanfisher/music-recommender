@@ -12,6 +12,7 @@ use crate::clock::unix_seconds;
 use crate::evaluate::place;
 use crate::rediscover::fraction;
 use crate::rescore::Listed;
+use crate::score::VARIOUS;
 use crate::sort;
 
 /// How many albums a day.
@@ -22,7 +23,7 @@ pub const DRAWN: usize = 12;
 /// (ADR 0033).
 pub const POOL: usize = sort::POOL;
 
-/// The most albums of one label a day. An artist has one at most.
+/// The most albums of one label a day. An artist has one at most; Various Artists counts as no artist.
 const LABEL_CAP: usize = 2;
 
 /// Seconds in a day.
@@ -68,15 +69,18 @@ pub fn draw(pool: &[Listed], time: SystemTime) -> Vec<&Listed> {
         }
         let album = &pool[at];
         let label = album.label.as_ref().map(|label| label.id);
-        if album
+        // Various Artists is no artist: an album of it with another stays in the list.
+        let album_artists = album
             .artists
             .iter()
-            .any(|artist| artists.contains(&artist.id))
+            .map(|artist| artist.id)
+            .filter(|&id| id != VARIOUS);
+        if album_artists.clone().any(|id| artists.contains(&id))
             || label.is_some_and(|label| labels.get(&label).is_some_and(|&n| n >= LABEL_CAP))
         {
             continue;
         }
-        artists.extend(album.artists.iter().map(|artist| artist.id));
+        artists.extend(album_artists);
         if let Some(label) = label {
             *labels.entry(label).or_default() += 1;
         }
@@ -93,7 +97,7 @@ mod tests {
     use super::{DRAWN, LABEL_CAP, date, draw};
     use crate::candidate::Candidate;
     use crate::rescore::Listed;
-    use crate::score::{Named, Scored};
+    use crate::score::{Named, Scored, VARIOUS};
 
     /// The album at `rank`, release `rank`, by `artist` on `label`.
     fn album(rank: u64, artist: u64, label: Option<u64>) -> Listed {
@@ -203,6 +207,20 @@ mod tests {
                 "day {day}, {hidden} hidden"
             );
         }
+    }
+
+    #[test]
+    fn various_artists_counts_for_no_artist() {
+        // Albums of Various Artists with another artist stay in the list (only those of
+        // Various alone are left out), and each other artist keeps one a day.
+        let pool: Vec<Listed> = (1..=5)
+            .map(|rank| {
+                let mut album = album(rank, VARIOUS, None);
+                album.artists.push(Named::new(100 + rank, None));
+                album
+            })
+            .collect();
+        assert_eq!(ranks(&draw(&pool, at(DECEMBER_6))), [1, 2, 3, 4, 5]);
     }
 
     #[test]

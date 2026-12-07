@@ -56,7 +56,9 @@ breaks it.
   album of rank `r` in the stored list: a draw weighted by `1/√r` without replacement
   (Efraimidis and Spirakis), as Rediscover draws. The first 12 in that order that keep one
   album an artist (an album of two artists takes both) and two a label are the day's, shown
-  in the list's order. The first place is about 17 times as likely as the 300th to come
+  in the list's order. The list leaves out an album whose artists are all Various Artists
+  but keeps one of Various with another artist, so the artist cap skips Various
+  (`score::VARIOUS`, id 194) and counts the other. The first place is about 17 times as likely as the 300th to come
   first; over a year of days on a pool of 300 albums by different artists and labels, 1,602
   of the 4,380 drawn came from the first 50 places and 399 from the last 50. With fewer
   albums than the caps let through, the day shows what there is.
