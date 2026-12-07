@@ -279,7 +279,7 @@ named! {
         Manual = "manual",
         /// A lossless copy of a library album.
         Upgrade = "upgrade",
-        /// From a recommendation. Nothing produces it yet.
+        /// From a recommendation: the recommendations pages' Download button.
         Recommendation = "recommendation",
     }
 }

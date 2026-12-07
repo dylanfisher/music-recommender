@@ -1,0 +1,190 @@
+//! A download job for a recommended album, built from the Discogs API against the stub with
+//! made-up replies and a made-up clock: the release fetched, a master's main release, the
+//! sync's pacing, and the reasons when no job is made.
+
+#[path = "support/catalog.rs"]
+mod catalog_support;
+#[path = "support/clock.rs"]
+mod clock;
+#[path = "../../sources/tests/support/stub.rs"]
+mod stub;
+#[path = "../../config/tests/support/setup.rs"]
+mod support;
+
+use std::time::Duration;
+
+use catalog::community::Community;
+use clock::FakeClock;
+use config::Config;
+use features::candidate::Candidate;
+use features::clock::Clock as _;
+use features::download::{NewJob, Policy, Release, Source, Track};
+use features::snapshot::{self, Client, Problem, Unfit};
+use stub::{Stub, reply};
+
+/// A made-up release, 5151, with headings and an index track, in the API's shape.
+const INDEX_TRACK_JSON: &str =
+    include_str!("../../sources/tests/fixtures/discogs-api/release-index-track.json");
+
+/// A config in a fresh directory for `test`, without a catalog.
+fn bare_config(test: &str) -> Config {
+    let (path, _) = support::write_config(&support::fresh_dir("snapshot", test));
+    config::load(&path).unwrap()
+}
+
+/// A stub that answers each release request with `INDEX_TRACK_JSON`, its id the one asked
+/// for.
+fn stub() -> Stub {
+    Stub::start(|request| {
+        let body = INDEX_TRACK_JSON.replacen(
+            "\"id\": 5151",
+            &format!("\"id\": {}", request.release_id()),
+            1,
+        );
+        reply(200, &[], &body)
+    })
+}
+
+fn track(position: &str, title: &str, seconds: Option<u32>) -> Track {
+    Track {
+        position: position.to_string(),
+        title: title.to_string(),
+        seconds,
+    }
+}
+
+fn job(
+    config: &Config,
+    stub: &Stub,
+    clock: &FakeClock,
+    candidate: Candidate,
+) -> Result<NewJob, Problem> {
+    let client = Client::new(&stub.url, support::TOKEN);
+    snapshot::job(config, &client, clock, candidate)
+}
+
+#[test]
+fn a_release_s_job_holds_its_snapshot_from_the_api_as_the_player_would_send_it() {
+    let config = bare_config("release");
+    let stub = stub();
+    let job = job(&config, &stub, &FakeClock::new(), Candidate::Release(5151)).unwrap();
+    assert_eq!(
+        job,
+        NewJob {
+            release: Release {
+                release_id: 5151,
+                artist: "Made-Up Artist & Other Made-Up Artist".to_string(),
+                title: "Made-Up Suite Album".to_string(),
+                year: Some(1999),
+            },
+            tracklists: vec![
+                vec![
+                    track("A1", "Opening", Some(210)),
+                    track("A2a", "Part One", Some(120)),
+                    track("A2b", "Part Two", Some(150)),
+                    track("B1", "Closing", None),
+                ],
+                vec![
+                    track("A1", "Opening", Some(210)),
+                    track("A2a+A2b", "The Made-Up Suite", Some(270)),
+                    track("B1", "Closing", None),
+                ],
+            ],
+            format_policy: Policy::Flac,
+            source: Source::Recommendation,
+            upgrade: None,
+        }
+    );
+    let requests = stub.received();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/releases/5151");
+}
+
+#[test]
+fn a_master_s_job_is_its_main_release_s() {
+    let config =
+        catalog_support::imported_config("snapshot", "master", catalog_support::fixture_set);
+    let stub = stub();
+    // The fixture set's master 100 has the main release 1001.
+    let job = job(&config, &stub, &FakeClock::new(), Candidate::Master(100)).unwrap();
+    assert_eq!(job.release.release_id, 1001);
+    assert_eq!(stub.next_request().path, "/releases/1001");
+    // A master the catalog doesn't have has no main release, and nothing is asked.
+    let problem = job_problem(&config, &stub, Candidate::Master(999));
+    assert!(matches!(problem, Problem::NoMaster(999)), "{problem}");
+    // Without a catalog, a master can't be looked up; a release needs none.
+    let bare = bare_config("master-without-catalog");
+    let problem = job_problem(&bare, &stub, Candidate::Master(100));
+    assert!(matches!(problem, Problem::NoCatalog), "{problem}");
+    assert!(stub.received().is_empty());
+}
+
+fn job_problem(config: &Config, stub: &Stub, candidate: Candidate) -> Problem {
+    job(config, stub, &FakeClock::new(), candidate).unwrap_err()
+}
+
+#[test]
+fn the_request_waits_for_the_sync_s_pacing_and_is_recorded_as_a_send() {
+    let config = bare_config("paced");
+    let stub = stub();
+    let clock = FakeClock::new();
+    // The sync sent a request a quarter of a second ago: at 60 a minute, the next may go a
+    // second after it.
+    let sent = clock.now() - Duration::from_millis(250);
+    Community::open(&config.data_dir)
+        .unwrap()
+        .record_send(sent, Duration::from_hours(1))
+        .unwrap();
+    job(&config, &stub, &clock, Candidate::Release(5151)).unwrap();
+    assert_eq!(clock.sleeps(), [Duration::from_millis(750)]);
+    // Its send is recorded at the time it went, for the sync's next run and the status.
+    let sends = Community::open(&config.data_dir)
+        .unwrap()
+        .recent_sends(sent - Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(sends, [sent, clock.now()]);
+    // With no recent send, it goes at once.
+    let clock = FakeClock::new();
+    clock.sleep(Duration::from_mins(5));
+    job(&config, &stub, &clock, Candidate::Release(5151)).unwrap();
+    assert_eq!(clock.sleeps(), [Duration::from_mins(5)]);
+}
+
+#[test]
+fn a_release_discogs_doesn_t_send_or_that_doesn_t_fit_is_a_problem_in_words() {
+    let config = bare_config("problems");
+    let stub = Stub::start(|request| match request.release_id() {
+        1 => reply(404, &[], "{}"),
+        2 => reply(429, &[("Retry-After", "20")], "{}"),
+        3 => reply(503, &[], ""),
+        4 => reply(401, &[], "{}"),
+        5 => reply(200, &[], "<html>"),
+        _ => reply(
+            200,
+            &[],
+            r#"{"id": 6, "title": "T", "artists": [{"name": "A", "join": ""}],
+                "tracklist": [{"position": "1", "title": "x", "duration": ""},
+                              {"position": "1", "title": "y", "duration": ""}]}"#,
+        ),
+    });
+    for (id, words) in [
+        (1, "Discogs has no release 1"),
+        (2, "try again in 20 s"),
+        (3, "Discogs answered 503"),
+        (4, "check discogs_token"),
+        (5, "can't be read"),
+    ] {
+        let problem = job_problem(&config, &stub, Candidate::Release(id));
+        assert!(matches!(problem, Problem::Fetch(_)), "{id}: {problem:?}");
+        assert!(problem.to_string().contains(words), "{id}: {problem}");
+    }
+    let problem = job_problem(&config, &stub, Candidate::Release(6));
+    assert!(
+        matches!(problem, Problem::Unfit(Unfit::Positions(6))),
+        "{problem:?}"
+    );
+    assert_eq!(
+        problem.to_string(),
+        "release 6 has tracks without a position, or two with the same one"
+    );
+}

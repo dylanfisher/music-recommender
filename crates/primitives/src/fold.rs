@@ -118,7 +118,8 @@ fn base(c: char) -> Option<&'static str> {
 }
 
 /// `text` without a trailing Discogs number, `Soleil (2)`, and the whitespace before it.
-fn without_number_suffix(text: &str) -> &str {
+#[must_use]
+pub fn without_number_suffix(text: &str) -> &str {
     let Some(inner) = text.strip_suffix(')') else {
         return text;
     };
