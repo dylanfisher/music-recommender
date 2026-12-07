@@ -56,7 +56,7 @@ fn rows(path: &Path) -> Vec<(String, Vec<String>)> {
 }
 
 #[test]
-fn copies_the_four_databases_that_cant_be_rebuilt_by_their_own_names() {
+fn copies_the_five_databases_that_cant_be_rebuilt_by_their_own_names() {
     let names: Vec<&str> = DATABASES.iter().map(backup::Database::file_name).collect();
     assert_eq!(
         names,
@@ -64,7 +64,8 @@ fn copies_the_four_databases_that_cant_be_rebuilt_by_their_own_names() {
             "community.sqlite",
             "downloads.sqlite",
             "feedback.sqlite",
-            "rediscover.sqlite"
+            "rediscover.sqlite",
+            "history.sqlite"
         ]
     );
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::community::{self, LockError, SyncLock, lock_running};
 use crate::error::DatabaseError;
-use crate::{download, feedback, not_now, sqlite};
+use crate::{download, feedback, history, not_now, sqlite};
 
 /// The lock file a backup holds, so two can't run at once in any process.
 const LOCK_FILE: &str = "backup.lock";
@@ -26,10 +26,10 @@ pub struct Database {
 }
 
 /// The databases that can't be rebuilt, in the order a backup copies them: the community
-/// replies, the downloads with their ledger, the feedback and Rediscover's not-now marks.
-/// The catalog, the scores, the seed lists and the kept profile are rebuilt from what the
-/// service doesn't own, and aren't here.
-pub const DATABASES: [Database; 4] = [
+/// replies, the downloads with their ledger, the feedback, Rediscover's not-now marks and the
+/// history of plays. The catalog, the scores, the seed lists, the lately list and the kept
+/// profile are rebuilt from what the service doesn't own, and aren't here.
+pub const DATABASES: [Database; 5] = [
     Database {
         name: community::NAME,
         file_name: community::FILE_NAME,
@@ -49,6 +49,11 @@ pub const DATABASES: [Database; 4] = [
         name: not_now::NAME,
         file_name: not_now::FILE_NAME,
         lock_file: not_now::OPEN_LOCK_FILE,
+    },
+    Database {
+        name: history::NAME,
+        file_name: history::FILE_NAME,
+        lock_file: history::OPEN_LOCK_FILE,
     },
 ];
 
