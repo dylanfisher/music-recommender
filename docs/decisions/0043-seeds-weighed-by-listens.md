@@ -43,9 +43,9 @@ listen to it 20 times that should be important".
 
 ### The curve
 
-- **A seed weighs `(FLOOR + listens^EXPONENT) × (1 + 0.2 × (rating − 3))`**, the second
-  factor only when it is rated, as before (`features::seed::weight`). `FLOOR` is 0.25 and
-  `EXPONENT` 0.5, the root: 100 listens count 10.25, 400 count 20.25, and an album never
+- **A seed weighs `(FLOOR + √listens) × (1 + 0.2 × (rating − 3))`**, the second
+  factor only when it is rated, as before (`features::seed::weight`). `FLOOR` is 0.25
+  under the root: 100 listens count 10.25, 400 count 20.25, and an album never
   played counts 0.25, about a fortieth of the album heard 100 times. The log of 0026 made
   that album count 5.6 times an unplayed one; the root makes the weights follow what is
   played, and the floor keeps an album in the library, never played, from counting

@@ -84,13 +84,9 @@ const LOVED_PLAYS: u64 = 10;
 
 /// What a seed never played weighs, before its rating: being in the library counts a
 /// little. Positive, so every seed counts and the seeds' mean weight, which a score
-/// scales by, is never 0. 0.25 and `EXPONENT` brought back the most played hidden albums
-/// of the values tried on the owner's library (ADR 0043).
+/// scales by, is never 0. 0.25 under the root of the listens brought back the most played hidden
+/// albums of the values tried on the owner's library (ADR 0043).
 const FLOOR: f64 = 0.25;
-
-/// The power of a seed's listens its weight grows with: 0.5, the root, so 100 listens
-/// count 10 and 400 count 20.
-const EXPONENT: f64 = 0.5;
 
 /// How much a star of rating above or below 3 raises or lowers a seed's weight.
 const RATING_STEP: f64 = 0.2;
@@ -431,11 +427,11 @@ pub(crate) fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
 }
 
 /// A seed's weight from its album's listens and rating from 1 to 5: `FLOOR` for an album
-/// in the library, plus its listens to the power `EXPONENT`, so the weight follows what is
-/// played and an album never played counts a little (ADR 0043); then raised or lowered by
-/// `RATING_STEP` a star from 3.
+/// in the library, plus the root of its listens, so 100 listens count 10 and 400 count 20:
+/// the weight follows what is played and an album never played counts a little (ADR 0043);
+/// then raised or lowered by `RATING_STEP` a star from 3.
 fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
-    let weight = FLOOR + listens(plays, loved, track_count).powf(EXPONENT);
+    let weight = FLOOR + listens(plays, loved, track_count).sqrt();
     match rating {
         Some(rating) => weight * (1.0 + RATING_STEP * (f64::from(rating) - 3.0)),
         None => weight,
@@ -471,14 +467,14 @@ mod tests {
         assert!((listens(0, 2, 4) - listens(20, 0, 4)).abs() < 1e-12);
         // The profile accepts a track count of 0, which counts as 1.
         assert!((listens(5, 0, 0) - 5.0).abs() < 1e-12);
-        // So the short album heard often weighs more than the long one heard twice.
-        assert!(weight(40, 0, 2, None) > weight(40, 0, 20, None));
     }
 
     #[test]
     fn a_seed_weighs_the_floor_and_the_root_of_its_listens_by_its_rating() {
-        // An album never played weighs the floor, a quarter.
-        assert!((weight(0, 0, 1, None) - 0.25).abs() < 1e-12);
+        // An album never played weighs the floor.
+        assert!((weight(0, 0, 1, None) - FLOOR).abs() < 1e-12);
+        // The short album heard often weighs more than the long one heard twice.
+        assert!(weight(40, 0, 2, None) > weight(40, 0, 20, None));
         // 100 listens are the floor and 10, 400 the floor and 20.
         assert!((weight(100, 0, 1, None) - (FLOOR + 10.0)).abs() < 1e-12);
         assert!((weight(800, 0, 2, None) - (FLOOR + 20.0)).abs() < 1e-12);
