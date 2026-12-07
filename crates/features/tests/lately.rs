@@ -7,6 +7,8 @@
 mod catalog_support;
 #[path = "support/clock.rs"]
 mod clock;
+#[path = "support/generated.rs"]
+mod generated;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
@@ -152,4 +154,50 @@ fn nothing_played_lately_keeps_an_empty_list() {
     assert!(lines[0].contains("from the 0 albums"), "{lines:?}");
     let (_, computed) = lately(&config);
     assert_eq!((computed.seeds, computed.candidates), (0, 0));
+}
+
+/// The lately list's budget (ADR 0045): under 30 s on 1M generated releases with 200 albums
+/// played, in a library of 4,000 tagged albums as the list's budget has it. Timed on a day
+/// after the library's list was built, when the lately list alone is scored. Run with
+/// `cargo test --release -p features --test lately -- --ignored budget --nocapture`.
+#[test]
+#[ignore = "a benchmark: generates and imports 1M releases"]
+fn budget_of_the_lately_list_on_1m_generated_releases() {
+    use std::time::Instant;
+    const RELEASES: u64 = 1_000_000;
+    const SEEDS: u64 = 4000;
+    const PLAYED: usize = 200;
+    let config = catalog_support::imported_config("lately", "budget", |dumps| {
+        generated::write_set(dumps, RELEASES);
+    });
+    // The generator's release `id` is by artist `id % (RELEASES / 2) + 1`, as in `score.rs`.
+    let albums: Vec<Album> = (0..SEEDS)
+        .map(|n| {
+            let id = n * (RELEASES / SEEDS) + 1;
+            Album {
+                artist: format!("Artist {}", id % (RELEASES / 2) + 1),
+                title: format!("Generated Release Number {id}"),
+                ..tagged(id, n % 7 * 20)
+            }
+        })
+        .collect();
+    let clock = FakeClock::new();
+    keep(&config, &clock, &albums);
+    // Every 20th album played a few times more, a day later.
+    clock.sleep(Duration::from_hours(24));
+    let played: Vec<Album> = albums
+        .iter()
+        .enumerate()
+        .map(|(at, album)| Album {
+            plays: album.plays + if at % 20 == 0 { 3 } else { 0 },
+            ..album.clone()
+        })
+        .collect();
+    keep(&config, &clock, &played);
+    run(&config, &clock);
+    clock.sleep(Duration::from_hours(24));
+    let started = Instant::now();
+    let lines = run(&config, &clock);
+    println!("the lately list in {:?}: {lines:?}", started.elapsed());
+    assert_eq!(lately(&config).1.seeds, PLAYED as u64);
 }

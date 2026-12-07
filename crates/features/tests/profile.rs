@@ -457,3 +457,33 @@ fn a_keep_that_can_t_take_the_history_s_lock_keeps_nothing() {
     assert_eq!(profile::kept(data_dir).unwrap(), Some(first));
     assert_eq!(history(data_dir), []);
 }
+
+/// What keeping a profile costs (ADR 0045's budget: no more than 50 ms over the keep before
+/// the history): a 6,541-album library, the owner's size, kept 20 times, each with 200 of its
+/// albums played once more than the time before. Run with
+/// `cargo test --release -p features --test profile -- --ignored budget --nocapture`.
+#[test]
+#[ignore = "a benchmark"]
+fn budget_of_a_keep() {
+    use std::time::Instant;
+    let (_, config) = setup("budget");
+    let mut library = big("Budget", 6541);
+    let mut times = Vec::new();
+    for round in 0..21 {
+        for album in library.albums.iter_mut().step_by(32) {
+            album.plays += 1;
+        }
+        let started = Instant::now();
+        profile::keep(&library, &config.data_dir, noon(20_000)).unwrap();
+        // The first keep has no profile before it to read.
+        if round > 0 {
+            times.push(started.elapsed());
+        }
+    }
+    times.sort_unstable();
+    println!(
+        "a keep, 20 times: median {:?}, slowest {:?}",
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+}
