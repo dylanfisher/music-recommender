@@ -164,16 +164,18 @@ fn row(album: &Listed, values: Option<&Values>) -> String {
         .iter()
         .map(|artist| reason::name(artist, "artist"))
         .collect();
-    let styles: Vec<String> = album
-        .styles
-        .iter()
-        .map(|style| reason::name(style, "style"))
-        .collect();
     let about: Vec<String> = album
         .label
         .iter()
         .map(|label| reason::name(label, "label"))
-        .chain((!styles.is_empty()).then(|| styles.join(", ")))
+        .chain((!album.styles.is_empty()).then(|| {
+            let styles: Vec<String> = album
+                .styles
+                .iter()
+                .map(|style| reason::name(style, "style"))
+                .collect();
+            styles.join(", ")
+        }))
         .collect();
     let about = if about.is_empty() {
         String::new()
@@ -196,20 +198,23 @@ fn row(album: &Listed, values: Option<&Values>) -> String {
             .concat()
         })
         .collect();
-    let community = values.map_or_else(String::new, |values| {
-        let rating = if values.rating_count == 0 {
-            "not rated".to_string()
-        } else {
+    let community = match values {
+        None => String::new(),
+        Some(values) => {
+            let rating = if values.rating_count == 0 {
+                "not rated".to_string()
+            } else {
+                format!(
+                    "rated {:.2} by {}",
+                    values.rating_average, values.rating_count
+                )
+            };
             format!(
-                "rated {:.2} by {}",
-                values.rating_average, values.rating_count
+                "<span class=\"meta\">{rating}<br>{} have · {} want</span>",
+                values.have, values.want
             )
-        };
-        format!(
-            "<span class=\"meta\">{rating}<br>{} have · {} want</span>",
-            values.have, values.want
-        )
-    });
+        }
+    };
     format!(
         "<li><div class=\"album\"><span><span class=\"muted\">{}.</span> {}{year}</span>\
          <span>{}</span>{about}{reasons}</div>{community}</li>\n",
