@@ -48,7 +48,10 @@ breaks it.
 - **No list, no cards.** No catalog (or one of another version), no profile, no list and a
   list out of date, being rebuilt or not, are each a card titled for the state with the
   message `POST /v1/recommendations` refuses with. A list that can't be read is a 500 with
-  the error.
+  the error, escaped, as the status page shows its own: the database, catalog and profile
+  errors name the file in the data directory that failed and the OS's reason, the exposure
+  ADR 0031 accepts for the status page's errors and folders. They hold no token or other
+  secret: the list's reads never touch the config's keys.
 - **The day's draw** (`features::today`). The day is the UTC day of the service's clock,
   counted from the Unix epoch. Each album of the pool gets a number from 0 to 1 from the day
   and its kind and id, through SplitMix64's finalizer as the evaluation's split takes one
