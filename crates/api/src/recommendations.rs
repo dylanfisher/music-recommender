@@ -382,9 +382,7 @@ fn values(
     config: &Config,
     representatives: impl Iterator<Item = Option<u64>>,
 ) -> Result<HashMap<u64, Stored>, Refusal> {
-    let ids: Vec<u64> = representatives.flatten().collect();
-    let stored = community::stored(config, &ids).map_err(internal)?;
-    Ok(ids.into_iter().zip(stored).collect())
+    community::stored_by_id(&config.data_dir, representatives.flatten()).map_err(internal)
 }
 
 /// A scored list's album in the contract's shape.

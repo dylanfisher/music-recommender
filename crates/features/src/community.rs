@@ -1,6 +1,7 @@
 //! The community values the sync stored, read for the player's library columns
 //! (`POST /v1/community`).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -43,6 +44,21 @@ impl std::error::Error for ReadError {}
 /// When the database fails, or its file is of another shape.
 pub fn stored(config: &Config, release_ids: &[u64]) -> Result<Vec<Stored>, ReadError> {
     stored_in(&config.data_dir, release_ids)
+}
+
+/// What the community database in `data_dir` holds for each of `release_ids`, by release
+/// id: the rows a list's albums look up by their representatives.
+///
+/// # Errors
+///
+/// As for [`stored`].
+pub fn stored_by_id(
+    data_dir: &Path,
+    release_ids: impl IntoIterator<Item = u64>,
+) -> Result<HashMap<u64, Stored>, ReadError> {
+    let ids: Vec<u64> = release_ids.into_iter().collect();
+    let stored = stored_in(data_dir, &ids)?;
+    Ok(ids.into_iter().zip(stored).collect())
 }
 
 /// [`stored`] from the community database in `data_dir`.

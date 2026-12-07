@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use config::Config;
 use features::clock::Clock;
-use features::community::{self, Values};
+use features::community::{self, Stored, Values};
 use features::list::{Filter, List, ListError, Of};
 use features::reason;
 use features::rescore::Listed;
@@ -60,10 +60,14 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         .albums(&Filter::default(), true, Sort::Score, 0, MISSING)
         .map_err(|error| error.to_string())?
         .items;
-    let values = values(
-        config,
-        shown.iter().chain(drawn.iter().copied()).chain(&lacking),
-    )?;
+    // The day's and the shown albums are all in the pool.
+    let stored = community::stored_by_id(
+        &config.data_dir,
+        pool.iter()
+            .chain(&lacking)
+            .filter_map(|album| album.representative),
+    )
+    .map_err(|error| error.to_string())?;
     let today_card = albums(
         "today",
         "Today",
@@ -74,7 +78,7 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
             today::POOL
         ),
         drawn.iter().copied(),
-        &values,
+        &stored,
     );
     let list_card = albums(
         "list",
@@ -84,7 +88,7 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
              artist and of a label, and none you marked."
         ),
         shown,
-        &values,
+        &stored,
     );
     let missing_card = albums(
         "missing",
@@ -94,7 +98,7 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
              doesn't have."
         ),
         &lacking,
-        &values,
+        &stored,
     );
     Ok(today_card + &list_card + &missing_card)
 }
@@ -119,32 +123,24 @@ fn state(error: &ListError) -> Option<String> {
     ))
 }
 
-/// The community values the sync has for the representatives of `albums`, by release id:
-/// those fetched, and those of an earlier fetch of a release that failed since.
-fn values<'a>(
-    config: &Config,
-    albums: impl Iterator<Item = &'a Listed>,
-) -> Result<HashMap<u64, Values>, String> {
-    let ids: Vec<u64> = albums.filter_map(|album| album.representative).collect();
-    let stored = community::stored(config, &ids).map_err(|error| error.to_string())?;
-    Ok(ids
-        .into_iter()
-        .zip(stored)
-        .filter_map(|(id, stored)| sort::values(&stored).map(|values| (id, values)))
-        .collect())
-}
-
-/// A card `id` titled `title` holding `albums` as rows, each with its values from `values`.
+/// A card `id` titled `title` holding `albums` as rows, each with the community values of
+/// its representative in `stored`.
 fn albums<'a>(
     id: &str,
     title: &str,
     description: &str,
     albums: impl IntoIterator<Item = &'a Listed>,
-    values: &HashMap<u64, Values>,
+    stored: &HashMap<u64, Stored>,
 ) -> String {
     let rows: String = albums
         .into_iter()
-        .map(|album| row(album, album.representative.and_then(|id| values.get(&id))))
+        .map(|album| {
+            let values = album
+                .representative
+                .and_then(|id| stored.get(&id))
+                .and_then(sort::values);
+            row(album, values.as_ref())
+        })
         .collect();
     let body = if rows.is_empty() {
         "<p class=\"muted\">No albums.</p>\n".to_string()

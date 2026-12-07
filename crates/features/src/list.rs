@@ -461,15 +461,11 @@ impl List {
             (shown.into_iter().map(|(rank, _)| rank).collect(), more)
         } else {
             let (pool, _) = self.shown(filter, missing, 0, POOL)?;
-            let ids: Vec<u64> = pool.iter().filter_map(|(_, id)| *id).collect();
-            let mut stored = community::stored_in(&self.data_dir, &ids)?.into_iter();
+            let stored =
+                community::stored_by_id(&self.data_dir, pool.iter().filter_map(|(_, id)| *id))?;
             let values: Vec<_> = pool
                 .iter()
-                .map(|(_, id)| {
-                    id.and_then(|_| stored.next())
-                        .as_ref()
-                        .and_then(sort::values)
-                })
+                .map(|(_, id)| id.and_then(|id| stored.get(&id)).and_then(sort::values))
                 .collect();
             let ranks: Vec<u64> = sort::order(&values, sort)
                 .into_iter()
