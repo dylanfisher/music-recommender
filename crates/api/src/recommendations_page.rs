@@ -170,6 +170,15 @@ impl View {
             Self::Section(section) => section.title(),
         }
     }
+
+    /// Its name in the page's title, before the tab's: none for the overview, which is the
+    /// tab's own page.
+    fn title(self) -> Option<&'static str> {
+        match self {
+            Self::Overview => None,
+            Self::Section(_) => Some(self.name()),
+        }
+    }
 }
 
 /// The pages' paths, the overview's first.
@@ -224,14 +233,7 @@ pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
     Reply::html(
         code,
         vec![],
-        page::document_of(
-            Tab::Recommendations,
-            match view {
-                View::Overview => None,
-                View::Section(section) => Some(section.title()),
-            },
-            &(tabs + &cards),
-        ),
+        page::document_of(Tab::Recommendations, view.title(), &(tabs + &cards)),
     )
 }
 
