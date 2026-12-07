@@ -38,6 +38,12 @@ fn is_page(path: &str) -> Result<bool, Refusal> {
     }
 }
 
+/// What the pages say to refuse a form that doesn't come from one of them
+/// ([`Request::same_origin`]).
+pub(crate) const NOT_SAME_ORIGIN: &str = "This form is taken only from the service's own \
+    pages, opened at the Mac's IP address, localhost, a .local name or a name without a dot: \
+    the request's Host header isn't one of those, or its Origin header doesn't name that host.";
+
 /// The longest request line or header line, in bytes.
 const MAX_LINE: usize = 8 * 1024;
 /// The most header lines.

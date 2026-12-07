@@ -12,7 +12,7 @@ use features::backup::Requests;
 use crate::form;
 use crate::page::{self, Tab, escape};
 use crate::reply::Reply;
-use crate::request::Request;
+use crate::request::{self, Request};
 use crate::status;
 
 /// The settings page's path, and its form's.
@@ -52,12 +52,7 @@ pub(crate) fn page(config: &Config) -> Reply {
 /// this server, then saved or run.
 pub(crate) fn answer(request: &Request, config: &Config, backups: &Requests) -> Reply {
     if !request.same_origin() {
-        return message(
-            403,
-            "This form is taken only from the service's own status page, opened at the Mac's \
-             IP address, localhost, a .local name or a name without a dot: the request's \
-             Host header isn't one of those, or its Origin header doesn't name that host.",
-        );
+        return message(403, request::NOT_SAME_ORIGIN);
     }
     if request.path == RUN_PATH {
         return run(config, backups);
