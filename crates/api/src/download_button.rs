@@ -262,14 +262,18 @@ impl Rows {
         if config.downloads.is_none() {
             return Ok(None);
         }
+        // Every album's release, `None` for a master the catalog has no main release for,
+        // whose row still has the button and shows the note on its press.
         let mut releases = HashMap::new();
         for album in albums {
-            if let Some(release) = list.download_release(album).map_err(|e| e.to_string())? {
-                let release = i64::try_from(release).map_err(|e| e.to_string())?;
-                releases.insert(album.scored.candidate.kind_id(), release);
-            }
+            let release = list.download_release(album).map_err(|e| e.to_string())?;
+            let release = release
+                .map(i64::try_from)
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            releases.insert(album.scored.candidate.kind_id(), release);
         }
-        let ids: Vec<i64> = releases.values().copied().collect();
+        let ids: Vec<i64> = releases.values().flatten().copied().collect();
         let active = Downloads::active(&config.data_dir, &ids).map_err(|e| e.to_string())?;
         let mut shown: HashMap<Album, Shown> = presses
             .shown_of(releases.keys(), clock.now())
@@ -285,7 +289,7 @@ impl Rows {
             })
             .collect();
         for (album, release) in releases {
-            if let Some(&state) = active.get(&release) {
+            if let Some(&state) = release.and_then(|release| active.get(&release)) {
                 shown.entry(album).or_default().state = Some(state);
             }
         }

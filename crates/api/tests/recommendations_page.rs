@@ -1119,6 +1119,33 @@ fn after_a_429_the_presses_wait_without_asking_discogs_and_say_until_when() {
 }
 
 #[test]
+fn a_master_without_a_main_release_keeps_its_button_and_shows_why_on_its_row() {
+    let discogs = discogs(false);
+    let (addr, _, config) = downloads_server("no-master", &discogs);
+    // The catalog loses master 100 after the list was scored.
+    let deleted = Command::new("sqlite3")
+        .arg(config.data_dir.join("catalog.sqlite"))
+        .arg("DELETE FROM master WHERE id = 100")
+        .status()
+        .unwrap();
+    assert!(deleted.success());
+    assert_eq!(press(addr, RECOMMENDED, "master/100").status, 303);
+    assert!(discogs.received().is_empty());
+    let body = page(addr, RECOMMENDED);
+    let master = row(&body, "master/100");
+    assert!(
+        master.contains(
+            "<span class=\"note\">the catalog has no master 100, so no main release</span>"
+        ),
+        "{master}"
+    );
+    assert!(
+        master.contains(&button(RECOMMENDED, "master/100")),
+        "{master}"
+    );
+}
+
+#[test]
 fn a_long_reason_is_cut_short_on_its_row() {
     // A reply the client can't read, whose error quotes 5,000 characters of it.
     let discogs =
