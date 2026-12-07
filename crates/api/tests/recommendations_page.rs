@@ -16,14 +16,19 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use client::{bearer, fetch, get_with, post, post_with, send};
 use clock::FakeClock;
+use config::Config;
+use features::clock::Clock as _;
 use features::import;
-use features::list::SeedSlots;
+use features::list::{Filter, List, Of, SeedSlots};
 use features::profile::{self, Album, Profile};
 use features::rescore::{self, Requests};
+use features::sort::Sort;
 use features::status::{Community, Tier, Values};
+use features::today;
 use serde_json::json;
 
 const PATH: &str = "/status/recommendations";
@@ -149,8 +154,8 @@ enum Setup {
     Scored,
 }
 
-/// A server for `test` set up as far as `setup`, its clock, and its data directory.
-fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<FakeClock>, PathBuf) {
+/// A server for `test` set up as far as `setup`, its clock, and its config.
+fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<FakeClock>, Config) {
     let path = config_file(test, title);
     let config = config::load(&path).unwrap();
     if *setup >= Setup::Catalog {
@@ -162,7 +167,6 @@ fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<Fa
     if *setup >= Setup::Scored {
         rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     }
-    let data_dir = config.data_dir.clone();
     let clock = Arc::new(FakeClock::new());
     let addr = client::serve_slots(
         config,
@@ -171,7 +175,7 @@ fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<Fa
         Requests::default(),
         SeedSlots::new(api::SEED_REQUESTS),
     );
-    (addr, clock, data_dir)
+    (addr, clock, config::load(&path).unwrap())
 }
 
 /// The page, which must be a 200.
@@ -225,8 +229,8 @@ fn listed(addr: SocketAddr, missing: bool, limit: usize) -> Vec<(String, u64)> {
 
 #[test]
 fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
-    let (addr, _, data_dir) = server("list", &Setup::Scored, None);
-    let mut db = Community::open(&data_dir).unwrap();
+    let (addr, _, config) = server("list", &Setup::Scored, None);
+    let mut db = Community::open(&config.data_dir).unwrap();
     db.queue_releases(&[2003], Tier::Ratings).unwrap();
     let values = Values {
         rating_average: 4.25,
@@ -288,6 +292,43 @@ fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
     assert!(band.contains("The Made-Up Band"), "{band}");
 }
 
+/// The kinds and ids of the albums the features tier draws for the day `clock` is on.
+fn drawn(config: &Config, clock: &FakeClock) -> Vec<(String, u64)> {
+    let list = List::open(config, clock, &Of::Library, &mut |_| {}).unwrap();
+    let pool = list
+        .albums(&Filter::default(), false, Sort::Score, 0, today::POOL)
+        .unwrap();
+    today::draw(&pool.items, &today::date(clock.now()))
+        .into_iter()
+        .map(|album| {
+            let (kind, id) = album.scored.candidate.kind_id();
+            (kind.name().to_string(), id)
+        })
+        .collect()
+}
+
+#[test]
+fn today_shows_the_albums_drawn_for_the_utc_date_above_the_list() {
+    let (addr, clock, config) = server("today", &Setup::Scored, None);
+    let body = page(addr);
+    let today = card(&body, "today");
+    assert!(
+        body.find("id=\"today\"").unwrap() < body.find("id=\"list\"").unwrap(),
+        "{body}"
+    );
+    assert!(today.contains("2027-01-15"), "{today}");
+    let expected = drawn(&config, &clock);
+    assert_ne!(expected.len(), 0);
+    assert_eq!(links(today), expected, "{today}");
+    // The same all day; the next day's is drawn for its date.
+    assert_eq!(links(card(&page(addr), "today")), expected);
+    clock.sleep(Duration::from_hours(24));
+    let body = page(addr);
+    let tomorrow = card(&body, "today");
+    assert!(tomorrow.contains("2027-01-16"), "{tomorrow}");
+    assert_eq!(links(tomorrow), drawn(&config, &clock), "{tomorrow}");
+}
+
 #[test]
 fn escapes_text_from_the_catalog() {
     let (addr, _, _) = server("escaped", &Setup::Scored, Some(HOSTILE));
@@ -316,8 +357,8 @@ fn says_why_there_is_no_list_and_changes_nothing() {
         ),
     ];
     for (n, (setup, title, words)) in cases.into_iter().enumerate() {
-        let (addr, _, data_dir) = server(&format!("state-{n}"), &setup, None);
-        let before = support::files(&data_dir);
+        let (addr, _, config) = server(&format!("state-{n}"), &setup, None);
+        let before = support::files(&config.data_dir);
         let body = page(addr);
         assert!(
             body.contains(&format!("<h2>{title}</h2>")),
@@ -325,26 +366,26 @@ fn says_why_there_is_no_list_and_changes_nothing() {
         );
         assert!(body.contains(words), "{words}\n{body}");
         assert!(!body.contains("id=\"list\""), "{body}");
-        assert_eq!(support::files(&data_dir), before, "{title}");
+        assert_eq!(support::files(&config.data_dir), before, "{title}");
     }
     // A profile changed since the list was scored, with no rebuild running.
-    let (addr, _, data_dir) = server("out-of-date", &Setup::Scored, None);
+    let (addr, _, config) = server("out-of-date", &Setup::Scored, None);
     let mut changed = seeds();
     changed.albums[0].plays += 1;
-    profile::keep(&changed, &data_dir).unwrap();
-    let before = support::files(&data_dir);
+    profile::keep(&changed, &config.data_dir).unwrap();
+    let before = support::files(&config.data_dir);
     let body = page(addr);
     assert!(body.contains("<h2>Out of date</h2>"), "{body}");
     assert!(body.contains("no rebuild is running"), "{body}");
-    assert_eq!(support::files(&data_dir), before);
+    assert_eq!(support::files(&config.data_dir), before);
 }
 
 #[test]
 fn viewing_the_page_writes_nothing() {
-    let (addr, _, data_dir) = server("read-only", &Setup::Scored, None);
-    let before = support::files(&data_dir);
+    let (addr, _, config) = server("read-only", &Setup::Scored, None);
+    let before = support::files(&config.data_dir);
     page(addr);
-    assert_eq!(support::files(&data_dir), before);
+    assert_eq!(support::files(&config.data_dir), before);
 }
 
 #[test]

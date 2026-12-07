@@ -13,6 +13,7 @@ use features::list::{Filter, List, ListError, Of};
 use features::reason;
 use features::rescore::Listed;
 use features::sort::{self, Sort};
+use features::today;
 
 use crate::page::{self, Tab, escape};
 use crate::reply::Reply;
@@ -42,12 +43,33 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         Ok(list) => list,
         Err(error) => return state(&error).ok_or_else(|| error.to_string()),
     };
-    let shown = list
-        .albums(&Filter::default(), false, Sort::Score, 0, SHOWN)
+    let pool = list
+        .albums(
+            &Filter::default(),
+            false,
+            Sort::Score,
+            0,
+            today::POOL.max(SHOWN),
+        )
         .map_err(|error| error.to_string())?
         .items;
-    let values = values(config, &shown)?;
-    Ok(albums(
+    let shown: Vec<&Listed> = pool.iter().take(SHOWN).collect();
+    let date = today::date(clock.now());
+    let drawn = today::draw(&pool[..pool.len().min(today::POOL)], &date);
+    let values = values(config, shown.iter().chain(&drawn).copied())?;
+    let today = albums(
+        "today",
+        "Today",
+        &format!(
+            "{} albums drawn for {date} (UTC) from the first {} of the list, the higher \
+             places more often, one an artist and two a label. Another draw tomorrow.",
+            today::DRAWN,
+            today::POOL
+        ),
+        &drawn,
+        &values,
+    );
+    let list = albums(
         "list",
         "Recommended",
         &format!(
@@ -56,7 +78,8 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         ),
         &shown,
         &values,
-    ))
+    );
+    Ok(today + &list)
 }
 
 /// The card for a list that isn't there to show, in the words `POST /v1/recommendations`
@@ -81,11 +104,11 @@ fn state(error: &ListError) -> Option<String> {
 
 /// The community values the sync has for the representatives of `albums`, by release id:
 /// those fetched, and those of an earlier fetch of a release that failed since.
-fn values(config: &Config, albums: &[Listed]) -> Result<HashMap<u64, Values>, String> {
-    let ids: Vec<u64> = albums
-        .iter()
-        .filter_map(|album| album.representative)
-        .collect();
+fn values<'a>(
+    config: &Config,
+    albums: impl Iterator<Item = &'a Listed>,
+) -> Result<HashMap<u64, Values>, String> {
+    let ids: Vec<u64> = albums.filter_map(|album| album.representative).collect();
     let stored = community::stored(config, &ids).map_err(|error| error.to_string())?;
     Ok(ids
         .into_iter()
@@ -99,7 +122,7 @@ fn albums(
     id: &str,
     title: &str,
     description: &str,
-    albums: &[Listed],
+    albums: &[&Listed],
     values: &HashMap<u64, Values>,
 ) -> String {
     let body = if albums.is_empty() {
