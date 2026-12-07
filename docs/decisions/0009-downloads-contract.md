@@ -1,8 +1,10 @@
 # 0009. The downloads contract: one writer per fact, POST only, paged polling
 
 - **Date:** 2026-11-08
-- **Status:** accepted; amended by [0023](0023-requeue-and-tried-peers.md) (the `requeue`
-  and `peers` routes)
+- **Status:** accepted; amended by [0023](0023-requeue-and-tried-peers.md) (the `requeue` and
+  `peers` routes) and [0047](0047-a-download-from-the-recommendations-pages.md) (the service
+  makes a job itself, `source: "recommendation"`, from the recommendations pages' Download
+  button, besides the player's `create`)
 
 ## Context
 

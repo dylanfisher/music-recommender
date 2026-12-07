@@ -2,10 +2,11 @@
 
 - **Date:** 2026-12-05
 - **Status:** accepted; amends [0021](0021-status-page-get-and-basic-sign-in.md) (the page's
-  markup and its "little inline CSS"); amended by
-  [0044](0044-the-recommendations-page.md) (a third tab, Recommendations) and
-  [0046](0046-the-recommendations-sub-pages.md) (a second row of tabs, and the Discogs links
-  open in a new tab)
+  markup and its "little inline CSS"); amended by [0044](0044-the-recommendations-page.md) (a
+  third tab, Recommendations) and [0046](0046-the-recommendations-sub-pages.md) (a second row
+  of tabs, and the Discogs links open in a new tab) and
+  [0047](0047-a-download-from-the-recommendations-pages.md) (a Download button, a job's badge
+  or a note at the right of each album's row)
 
 ## Context
 

@@ -84,7 +84,7 @@ GETs: the paths are matched whole, so `/status?x`, `/status/backup/`,
 `/status/recommendations?x` and any other GET are the 405 above, but for a GET below
 `/status/recommendations/` that isn't a section's page (`/status/recommendations/`,
 `/status/recommendations/x`, `/status/recommendations/today?x`), which is the 404. `POST /status`
-and a POST to a recommendations page are POSTs like any other.
+is a POST like any other; a POST to a recommendations page is its Download button, below.
 
 - **Sign-in:** none ([ADR 0031](decisions/0031-status-page-without-sign-in.md)). Any
   `Authorization` header is ignored, and the page is never a `401`.
@@ -98,11 +98,11 @@ and a POST to a recommendations page are POSTs like any other.
 [ADR 0046](decisions/0046-the-recommendations-sub-pages.md)), a tab beside the status page,
 and each section has a page of its own below it. All five take the status page's sign-in,
 replies and refusals: no sign-in, HTML with `Cache-Control: no-store`, no body, any other
-method a 405 with `Allow: GET`. They read the whole library's stored list as
-[`POST /v1/recommendations`](#post-v1recommendations) does, and the lately list kept beside it
-([ADR 0045](decisions/0045-what-was-played-lately.md)), and change nothing; none has a
-form or reloads itself. A second row of tabs under the pages' tabs leads to the overview and
-each section's page and marks the one open.
+method but the Download button's POST a 405 with `Allow: GET, POST`. They read the whole
+library's stored list as [`POST /v1/recommendations`](#post-v1recommendations) does, and the
+lately list kept beside it ([ADR 0045](decisions/0045-what-was-played-lately.md)), and a GET
+changes nothing; none reloads itself. A second row of tabs under the pages' tabs leads to the
+overview and each section's page and marks the one open.
 
 - **The overview** shows the first 5 albums of each section below, in this order, each card
   with a "See all" link to its section's page when the section holds more than 5. Today's 5
@@ -128,8 +128,25 @@ each section's page and marks the one open.
 - **No list:** no catalog, no profile, no list and a list out of date are each a card
   with the route's refusal in words, with a 200, on each of the five pages; a list that
   can't be read is a 500.
+- **The Download button** ([ADR 0047](decisions/0047-a-download-from-the-recommendations-pages.md)),
+  at the right of each row while the downloads are on (the config has `[slskd]` and
+  `[staging]`): a form that POSTs to the page it is on, its body
+  `application/x-www-form-urlencoded` with one field, `album=<kind>/<id>` (`master/100`,
+  `release/2003`). A press finds the album's release, a master's main release from the
+  catalog, fetches it from the Discogs API when the sync's pacing allows, builds its
+  snapshot by the player's `ReleaseTracklist.flattenings` rules (see `create`), and queues
+  it as [`create`](#post-v1downloadscreate) does, with `source: "recommendation"` and the
+  `flac` policy. Whatever comes of it, the answer is a `303 See Other` to the page. A row
+  whose album has a job that isn't terminal, found by the release, shows the job's state in
+  place of the button. A press that made no job (Discogs's answer, a release the rules
+  refuse, the master missing from the catalog, `already_active`) shows its reason on the
+  album's row, beside the button or the job's state, for an hour or until the next press of
+  the album; the service keeps these notes in memory and forgets them on a restart. The POST
+  is taken under the forms' `Host` and `Origin` rule below, else an HTML 403; a body that
+  isn't the one field, or a press while the downloads are off, is an HTML 400. A POST to a
+  path below `/status/recommendations/` that isn't a page is a POST like any other.
 
-The backup settings page and the two forms ([ADR 0040](decisions/0040-status-page-forms.md))
+The backup settings page and its two forms ([ADR 0040](decisions/0040-status-page-forms.md))
 are the owner's too, not the player's routes:
 
 - **`GET /status/backup`** shows the config's `[backup]` table in a form: the folder, daily,
@@ -146,15 +163,15 @@ are the owner's too, not the player's routes:
 - **`POST /status/backup/run`**, the "Back up now" button: asks `serve`'s backup thread for a
   backup now and is a `303` to `/status`; without a `[backup]` table, an HTML 400 that says
   to set the folder first.
-- **No bearer, but a local `Host` and the page's own `Origin`:** the two POSTs are taken only
-  when the request has one `Host` header whose host is an IP address (v4, or v6 in
-  brackets), `localhost`, a name ending in `.local` or a name with no dot, with an optional
-  `:port`, and one `Origin` header that is `http://` and that `Host`, both compared without
-  regard to case. Any other `Host`, such as a public name rebound to the Mac's address, no
+- **No bearer, but a local `Host` and the page's own `Origin`:** the two POSTs, and the
+  recommendations pages' Download button, are taken only when the request has one `Host`
+  header whose host is an IP address (v4, or v6 in brackets), `localhost`, a name ending in
+  `.local` or a name with no dot, with an optional `:port`, and one `Origin` header that is
+  `http://` and that `Host`, both compared without regard to case. Any other `Host`, such as a public name rebound to the Mac's address, no
   `Origin`, `Origin: null` or any other origin is an HTML `403`. They are matched before the
   token, and their body is capped at 4 KB. Every other POST path, `/status/backup/x`
   included, is the bearer first and then the 404. Any client on the LAN can still post them,
-  since the page has no sign-in.
+  since the pages have no sign-in.
 
 ## Profile
 
@@ -952,7 +969,7 @@ through them.
 |---|---|---|
 | `id` | integer | The job's id, never reused. |
 | `revision` | integer | The store's revision when the job last changed. Every change to any job takes the next revision, so a job's revision only grows. |
-| `source` | string | `manual`, `upgrade` or `recommendation`, as created. Nothing sends `recommendation` yet. |
+| `source` | string | `manual`, `upgrade` or `recommendation`, as created. The service makes `recommendation` jobs itself, from the recommendations pages' [Download button](#status-page). |
 | `format_policy` | string | `flac`, `lossless`, `mp3_320` or `any`; see [Format policies](#format-policies). |
 | `release` | object | From the snapshot: `release_id` (integer), `artist`, `title` (strings), `year` (integer or `null`), or from the one [`release`](#post-v1downloadsrelease) last sent. The tracklists aren't echoed back. |
 | `state` | string | See [States](#states). |
@@ -1063,7 +1080,8 @@ Pages through every job that changed after a revision, oldest change first.
 
 ### `POST /v1/downloads/create`
 
-Queues a release. Only a Mac with the Discogs catalog builds the snapshot.
+Queues a release. Only a Mac with the Discogs catalog builds the snapshot; the service builds
+one itself, by the same rules, for the recommendations pages' [Download button](#status-page).
 
 ```json
 {

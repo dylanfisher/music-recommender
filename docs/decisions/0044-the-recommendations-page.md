@@ -6,7 +6,9 @@
   [0031](0031-status-page-without-sign-in.md) (what anyone on the LAN can read) and
   [0041](0041-the-pages-look.md) (a third tab); amended by
   [0046](0046-the-recommendations-sub-pages.md) (an overview and a page for each card, and a
-  GET below the path that isn't a card's page is a 404)
+  GET below the path that isn't a card's page is a 404) and
+  [0047](0047-a-download-from-the-recommendations-pages.md) (the page has a form, a Download
+  button on each row, that queues a download; a GET still writes nothing)
 
 ## Context
 

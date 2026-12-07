@@ -3,11 +3,14 @@
 - **Date:** 2026-12-06
 - **Status:** accepted; amends [0044](0044-the-recommendations-page.md) (the one page becomes
   an overview and a page for each section, and a GET below it that isn't a section is a 404),
-  [0041](0041-the-pages-look.md) (a second row of tabs, and the Discogs links open in a
-  new tab), and [0021](0021-status-page-get-and-basic-sign-in.md) and
+  [0041](0041-the-pages-look.md) (a second row of tabs, and the Discogs links open in a new
+  tab), and [0021](0021-status-page-get-and-basic-sign-in.md) and
   [0040](0040-status-page-forms.md) (three more GET paths), and
   [0031](0031-status-page-without-sign-in.md) (three more pages read without a sign-in);
   amended by [0045](0045-what-was-played-lately.md) (a fourth section, Lately, listed first)
+  and [0047](0047-a-download-from-the-recommendations-pages.md) (each page has a Download
+  button on each row, a POST to its path is the button's press, and the paths take
+  `GET, POST`)
 
 ## Context
 

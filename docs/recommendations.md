@@ -382,9 +382,15 @@ isn't scored yet or it can't be read; **Today**
 (`/recommended`), the list's first 100 albums; and **Missing** (`/missing`), the first 25
 missing albums of the library's artists. Each row links to the album's master or release on
 Discogs, in a new tab, with its year, artists, label, styles, rating, have and want and its
-reasons. The pages read the stored list through the route's own function and change nothing
-([ADR 0044](decisions/0044-the-recommendations-page.md),
-[ADR 0046](decisions/0046-the-recommendations-sub-pages.md)).
+reasons. The pages read the stored list through the route's own function, and opening one
+changes nothing ([ADR 0044](decisions/0044-the-recommendations-page.md),
+[ADR 0046](decisions/0046-the-recommendations-sub-pages.md)). While the downloads are on,
+each row ends with a **Download** button (phase 19): the service fetches the album's release
+(a master's main release) from the Discogs API, paced with the sync, builds the snapshot by
+the player's rules and queues the job as the player's `create` would, so it shows in the
+player's Downloads window. An album with a job under way shows the job's state instead, and a
+press that queued nothing shows why on its row
+([ADR 0047](decisions/0047-a-download-from-the-recommendations-pages.md)).
 
 Its own AGENTS.md, conventions, tests and performance budgets live in its repo. The storage
 engine is SQLite ([ADR 0002](decisions/0002-sqlite-catalog-similarity-in-memory.md)).

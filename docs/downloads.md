@@ -28,7 +28,8 @@ The service (Rust 2024, blocking `ureq`, no async):
   stubs (`crates/sources/tests/support/stub.rs`).
 - Not there yet: dump import, the catalog and recommendations (phases 3 and 4). So there is no
   folding code, no catalog and no recommendations endpoint to reuse, and the service can't
-  build a release's tracklist itself.
+  build a release's tracklist itself. (Phase 19 later lets it: see
+  [The release snapshot](#the-release-snapshot).)
 
 The player (Swift 6):
 
@@ -221,10 +222,19 @@ stays honest.
 ## The release snapshot
 
 The player builds it from its local catalog (`CatalogRelease`, `ReleaseTracklist`) for every
-job. The service has no catalog, and its Discogs client parses only `community`. So queueing
-happens on a Mac with the catalog (the DAC Mac); mbp2015 and others can review, approve and
-retry but not queue. A pasted release that isn't in the local catalog is refused when it is
-queued, with "release not in the local catalog", never after a download.
+job it queues. The service's catalog keeps a release's track count, not its tracks, so in the
+player queueing happens on a Mac with the catalog (the DAC Mac); mbp2015 and others can
+review, approve and retry but not queue. A pasted release that isn't in the local catalog is
+refused when it is queued, with "release not in the local catalog", never after a download.
+
+The service builds a snapshot itself for one thing, the recommendations pages' Download button
+(phase 19, [ADR 0047](decisions/0047-a-download-from-the-recommendations-pages.md)): it
+fetches the release from the Discogs API (`GET /releases/{id}`, paced with the community
+sync), and `features::snapshot` turns the reply into the snapshot by a copy of the player's
+rules, `ApiRelease.fetched`, `ReleaseTracklist.flattenings`, `ReleaseSnapshot.positions` and
+the artist text of `ReleaseSnapshot`. A change to those in the player is a change there too.
+The job it queues is `source: "recommendation"` with the `flac` policy, the same shape as the
+player's.
 
 ```
 snapshot: { release_id, artist, title, year,

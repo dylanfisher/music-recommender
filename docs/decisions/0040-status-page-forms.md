@@ -3,10 +3,12 @@
 - **Date:** 2026-12-05
 - **Status:** accepted; amends [0008](0008-http-server-on-std-net.md) (a second GET path and
   two POSTs without the bearer), [0021](0021-status-page-get-and-basic-sign-in.md) (the page
-  is no longer the only GET, nor read-only) and
-  [0031](0031-status-page-without-sign-in.md) (what can be done without a sign-in); amended
-  by [0044](0044-the-recommendations-page.md) (a third GET path, `/status/recommendations`)
-  and [0046](0046-the-recommendations-sub-pages.md) (three more, its sections' pages)
+  is no longer the only GET, nor read-only) and [0031](0031-status-page-without-sign-in.md)
+  (what can be done without a sign-in); amended by [0044](0044-the-recommendations-page.md) (a
+  third GET path, `/status/recommendations`), [0046](0046-the-recommendations-sub-pages.md)
+  (three more, its sections' pages) and
+  [0047](0047-a-download-from-the-recommendations-pages.md) (a third form, the recommendations
+  pages' Download button, which queues a download and is guarded by this record's check)
 
 ## Context
 

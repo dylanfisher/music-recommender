@@ -2,7 +2,9 @@
 
 - **Date:** 2026-11-10
 - **Status:** accepted; amends [0006](0006-community-sync-shapes.md) (the pacer yields to
-  another client)
+  another client); amended by [0047](0047-a-download-from-the-recommendations-pages.md) (the
+  Download button's one request is recorded with the sync's sends, and a sync already running
+  takes it for another client's and yields for one interval)
 
 ## Context
 
