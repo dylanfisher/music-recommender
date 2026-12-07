@@ -451,8 +451,9 @@ fn ranks_in(list: impl Iterator<Item = Candidate>) -> HashMap<Candidate, usize> 
 }
 
 /// Where `seed` places `candidate` in the split: a hash of both, so a candidate's place
-/// doesn't depend on which others the library has.
-fn place(seed: u64, candidate: Candidate) -> u64 {
+/// doesn't depend on which others the library has. Every bit of it depends on every bit of
+/// both, so it also seeds the recommendations page's draw of the day.
+pub(crate) fn place(seed: u64, candidate: Candidate) -> u64 {
     let (kind, id) = score::order(candidate);
     mix(mix(seed) ^ mix(id.wrapping_mul(2) | u64::from(kind)))
 }

@@ -1,12 +1,15 @@
 //! `GET /status/recommendations` over real `TcpStream`s on `127.0.0.1`, against the sources
 //! crate's fixture set imported and scored as `profile load` scores it: the stored list's
 //! albums, each linked to Discogs, in the order `POST /v1/recommendations` gives them; the
-//! escaping; the states with no list; and which requests take the page's path.
+//! escaping; the states with no list; and which requests take the page's path. The budget
+//! is measured on ADR 0022's generated set.
 
 #[path = "support/client.rs"]
 mod client;
 #[path = "../../features/tests/support/clock.rs"]
 mod clock;
+#[path = "../../features/tests/support/generated.rs"]
+mod generated;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
@@ -298,7 +301,7 @@ fn drawn(config: &Config, clock: &FakeClock) -> Vec<(String, u64)> {
     let pool = list
         .albums(&Filter::default(), false, Sort::Score, 0, today::POOL)
         .unwrap();
-    today::draw(&pool.items, &today::date(clock.now()))
+    today::draw(&pool.items, clock.now())
         .into_iter()
         .map(|album| {
             let (kind, id) = album.scored.candidate.kind_id();
@@ -435,4 +438,66 @@ fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
     let reply = send(addr, &[with_body, b"{}".to_vec()].concat());
     assert_eq!(reply.status, 400, "{reply:?}");
     assert_eq!(reply.code(), "bad_request");
+}
+
+/// The page's time and size on 1M generated releases scored from 4,000 seeds, as the
+/// lists' budget has it. Run with
+/// `cargo test --release -p api --test recommendations_page -- --ignored budget --nocapture`.
+#[test]
+#[ignore = "a benchmark: generates and imports 1M releases"]
+fn budget_of_the_page_on_1m_generated_releases() {
+    use std::time::Instant;
+    const RELEASES: u64 = 1_000_000;
+    const SEEDS: u64 = 4000;
+    let dir = support::fresh_dir("recommendations-page", "budget");
+    let (path, _) = support::write_config(&dir);
+    let dumps = dir.join("discogs");
+    fs::create_dir_all(&dumps).unwrap();
+    generated::write_set(&dumps, RELEASES);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(format!("[dumps]\ndir = \"{}\"\n", dumps.display()).as_bytes())
+        .unwrap();
+    let config = config::load(&path).unwrap();
+    import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
+    // The generator's release `id` is by artist `id % (RELEASES / 2) + 1`.
+    let albums: Vec<Album> = (0..SEEDS)
+        .map(|n| {
+            let id = n * (RELEASES / SEEDS) + 1;
+            Album {
+                plays: n % 7 * 20,
+                ..album(
+                    &format!("Artist {}", id % (RELEASES / 2) + 1),
+                    &format!("Generated Release Number {id}"),
+                    id,
+                )
+            }
+        })
+        .collect();
+    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
+    let addr = client::serve_slots(
+        config,
+        api::LIMITS,
+        Arc::new(FakeClock::new()),
+        Requests::default(),
+        SeedSlots::new(api::SEED_REQUESTS),
+    );
+    let mut times = Vec::new();
+    let mut bytes = 0;
+    for _ in 0..20 {
+        let started = Instant::now();
+        let body = page(addr);
+        times.push(started.elapsed());
+        bytes = body.len();
+        assert!(body.contains("id=\"missing\""), "{body}");
+    }
+    times.sort_unstable();
+    println!(
+        "the page, 20 times: median {:?}, slowest {:?}, {bytes} bytes",
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
 }

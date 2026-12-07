@@ -1,6 +1,6 @@
 //! The recommendations page's albums of the day (ADR 0044): a few albums drawn from the top
 //! of the library's list, the same all day and others the next, so the page changes each
-//! day without the owner choosing anything. The draw is seeded by the UTC date and favors
+//! day without the owner choosing anything. The draw is seeded by the UTC day and favors
 //! the higher places, with at most one album an artist and two a label.
 
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,8 @@ use std::time::SystemTime;
 use primitives::date::Utc;
 
 use crate::clock::unix_seconds;
-use crate::rediscover::unit;
+use crate::evaluate::place;
+use crate::rediscover::fraction;
 use crate::rescore::Listed;
 use crate::sort;
 
@@ -24,7 +25,10 @@ pub const POOL: usize = sort::POOL;
 /// The most albums of one label a day. An artist has one at most.
 const LABEL_CAP: usize = 2;
 
-/// The UTC date of `time`, `YYYY-MM-DD`: the day a draw is for.
+/// Seconds in a day.
+const DAY: i64 = 86_400;
+
+/// The UTC date of `time`, `YYYY-MM-DD`: the day [`draw`] draws for.
 #[must_use]
 pub fn date(time: SystemTime) -> String {
     let utc = Utc::from_unix(unix_seconds(time));
@@ -32,35 +36,36 @@ pub fn date(time: SystemTime) -> String {
 }
 
 /// The day's albums of `pool`, the list's first albums as it shows them, best first, drawn
-/// for `date`: in an order weighted by place and set by a hash of the date and each album,
-/// the first `DRAWN` that keep one album an artist and `LABEL_CAP` a label, in the pool's
-/// order. The album at place `p`, from 1, weighs `1 / √p`, so the first is about 17 times
-/// as likely to be drawn first as the 300th. Fewer than `DRAWN` when the caps leave fewer.
+/// for the UTC day of `time`: in an order weighted by place and set by a hash of the day
+/// and each album, the first `DRAWN` that keep one album an artist and `LABEL_CAP` a label,
+/// in the pool's order. The album at place `p`, from 1, weighs `1 / √p`, so the first is
+/// about 17 times as likely to be drawn first as the 300th. Fewer than `DRAWN` when the
+/// caps leave fewer.
 #[must_use]
-pub fn draw<'a>(pool: &'a [Listed], date: &str) -> Vec<&'a Listed> {
+pub fn draw(pool: &[Listed], time: SystemTime) -> Vec<&Listed> {
+    let day = unix_seconds(time).div_euclid(DAY).cast_unsigned();
     // Weighted sampling without replacement (Efraimidis and Spirakis), as Rediscover draws:
     // each album's key is `u^(1 / weight)` for its own `u` from 0 to 1, compared by its log,
     // `ln u × √p`, which doesn't underflow.
     let mut keyed: Vec<(f64, usize)> = pool
         .iter()
         .enumerate()
-        .map(|(place, album)| {
-            let (kind, id) = album.scored.candidate.kind_id();
-            let u = unit(&format!("{date}\n{} {id}", kind.name()));
+        .map(|(at, album)| {
+            let u = fraction(place(day, album.scored.candidate));
             #[expect(clippy::cast_precision_loss, reason = "a place in a pool of hundreds")]
-            let weight = ((place + 1) as f64).sqrt().recip();
-            (u.ln() / weight, place)
+            let weight = ((at + 1) as f64).sqrt().recip();
+            (u.ln() / weight, at)
         })
         .collect();
     keyed.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut artists: HashSet<u64> = HashSet::new();
     let mut labels: HashMap<u64, usize> = HashMap::new();
     let mut drawn: Vec<usize> = Vec::with_capacity(DRAWN);
-    for (_, place) in keyed {
+    for (_, at) in keyed {
         if drawn.len() == DRAWN {
             break;
         }
-        let album = &pool[place];
+        let album = &pool[at];
         let label = album.label.as_ref().map(|label| label.id);
         if album
             .artists
@@ -74,10 +79,10 @@ pub fn draw<'a>(pool: &'a [Listed], date: &str) -> Vec<&'a Listed> {
         if let Some(label) = label {
             *labels.entry(label).or_default() += 1;
         }
-        drawn.push(place);
+        drawn.push(at);
     }
     drawn.sort_unstable();
-    drawn.into_iter().map(|place| &pool[place]).collect()
+    drawn.into_iter().map(|at| &pool[at]).collect()
 }
 
 #[cfg(test)]
@@ -116,9 +121,17 @@ mod tests {
         drawn.iter().map(|album| album.rank).collect()
     }
 
+    /// `seconds` after the Unix epoch.
+    fn at(seconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    /// 2026-12-06 at midnight UTC.
+    const DECEMBER_6: u64 = 1_796_515_200;
+    const DAY: u64 = 86_400;
+
     #[test]
     fn the_date_is_utc() {
-        let at = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
         assert_eq!(date(at(1_800_000_000)), "2027-01-15");
         // 23:59:59 and the next second.
         assert_eq!(date(at(1_798_761_599)), "2026-12-31");
@@ -128,10 +141,12 @@ mod tests {
     #[test]
     fn one_date_gives_one_draw_and_the_next_another() {
         let pool = distinct(300);
-        let today = ranks(&draw(&pool, "2026-12-06"));
+        assert_eq!(date(at(DECEMBER_6)), "2026-12-06");
+        let today = ranks(&draw(&pool, at(DECEMBER_6)));
         assert_eq!(today.len(), DRAWN);
-        assert_eq!(ranks(&draw(&pool, "2026-12-06")), today);
-        let tomorrow = ranks(&draw(&pool, "2026-12-07"));
+        // From midnight to the last second of the day.
+        assert_eq!(ranks(&draw(&pool, at(DECEMBER_6 + DAY - 1))), today);
+        let tomorrow = ranks(&draw(&pool, at(DECEMBER_6 + DAY)));
         assert_eq!(tomorrow.len(), DRAWN);
         assert_ne!(tomorrow, today);
         // In the pool's order.
@@ -144,8 +159,8 @@ mod tests {
         let pool: Vec<Listed> = (1..=300)
             .map(|rank| album(rank, rank % 20, Some(rank % 5)))
             .collect();
-        for day in 1..=28 {
-            let drawn = draw(&pool, &format!("2026-02-{day:02}"));
+        for day in 0..28 {
+            let drawn = draw(&pool, at(DECEMBER_6 + day * DAY));
             assert_eq!(drawn.len(), 5 * LABEL_CAP);
             let mut artists: Vec<u64> = drawn.iter().map(|album| album.artists[0].id).collect();
             artists.sort_unstable();
@@ -164,15 +179,15 @@ mod tests {
         let mut duo = album(1, 1, None);
         duo.artists.push(Named::new(2, None));
         let pool = vec![duo, album(2, 1, None), album(3, 2, None), album(4, 3, None)];
-        let drawn = ranks(&draw(&pool, "2026-12-06"));
+        let drawn = ranks(&draw(&pool, at(DECEMBER_6)));
         assert!(drawn == [1, 4] || drawn == [2, 3, 4], "{drawn:?}");
     }
 
     #[test]
     fn fewer_albums_than_a_day_s_are_all_drawn() {
         let pool = distinct(5);
-        assert_eq!(ranks(&draw(&pool, "2026-12-06")), [1, 2, 3, 4, 5]);
-        assert_eq!(draw(&[], "2026-12-06").len(), 0);
+        assert_eq!(ranks(&draw(&pool, at(DECEMBER_6))), [1, 2, 3, 4, 5]);
+        assert_eq!(draw(&[], at(DECEMBER_6)).len(), 0);
     }
 
     #[test]
@@ -180,8 +195,7 @@ mod tests {
         let pool = distinct(300);
         let (mut top, mut bottom) = (0, 0);
         for day in 0..365 {
-            let date = date(SystemTime::UNIX_EPOCH + Duration::from_secs(day * 86_400));
-            for rank in ranks(&draw(&pool, &date)) {
+            for rank in ranks(&draw(&pool, at(DECEMBER_6 + day * DAY))) {
                 if rank <= 50 {
                     top += 1;
                 } else if rank > 250 {
@@ -189,8 +203,9 @@ mod tests {
                 }
             }
         }
-        // 1/√p over the first and last 50 of 300: about 3.4 times as many.
-        assert!(top > 2 * bottom, "top {top}, bottom {bottom}");
-        assert!(bottom > 0, "the bottom is never drawn");
+        // 1/√p over the first and last 50 of 300, 12 a day: about 4 times as many from the
+        // top, and a few hundred from the bottom.
+        assert!(top > 3 * bottom, "top {top}, bottom {bottom}");
+        assert!(bottom > 200, "top {top}, bottom {bottom}");
     }
 }
