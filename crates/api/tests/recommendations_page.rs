@@ -946,6 +946,32 @@ fn a_press_queues_the_album_s_release_and_its_row_shows_the_job_in_place_of_the_
 }
 
 #[test]
+fn a_press_on_the_lately_page_queues_its_album_and_comes_back_to_it() {
+    let discogs = discogs(false);
+    let (addr, _, config) = downloads_server("lately-press", &discogs);
+    let (kind, id) = lately(&config).remove(0);
+    let album = format!("{kind}/{id}");
+    let body = page(addr, LATELY);
+    assert!(
+        row(&body, &album).contains(&button(LATELY, &album)),
+        "{body}"
+    );
+    let pressed = press(addr, LATELY, &album);
+    assert_eq!(pressed.status, 303, "{pressed:?}");
+    assert_eq!(pressed.header("location"), Some(LATELY));
+    assert_eq!(jobs(addr).len(), 1);
+    // The overview's Lately card shows the job too.
+    for path in [LATELY, PATH] {
+        let body = page(addr, path);
+        let card = card(&body, "lately");
+        assert!(
+            row(card, &album).contains(">Queued</span>"),
+            "{path}\n{card}"
+        );
+    }
+}
+
+#[test]
 fn a_press_that_makes_no_job_shows_its_reason_on_the_row_after_the_303() {
     let discogs = discogs(true);
     let (addr, clock, config) = downloads_server("reasons", &discogs);
