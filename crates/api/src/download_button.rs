@@ -57,6 +57,8 @@ pub(crate) struct Presses {
     /// write, so two presses never pace from the same sends and at most one of the server's
     /// connections waits on Discogs. It keeps when Discogs lets the next press ask again.
     queuing: Arc<Mutex<Hold>>,
+    /// The album being queued, so a second press of it while it is leaves no note.
+    pressed: Arc<Mutex<Option<Album>>>,
     notes: Arc<Mutex<Notes>>,
 }
 
@@ -65,6 +67,7 @@ impl Presses {
         Self {
             client,
             queuing: Arc::default(),
+            pressed: Arc::default(),
             notes: Arc::default(),
         }
     }
@@ -150,9 +153,23 @@ pub(crate) fn press(
         Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(TryLockError::WouldBlock) => None,
     };
-    match queuing.map(|mut hold| queued(config, clock, presses, candidate, &mut hold)) {
+    let being_queued = || {
+        presses
+            .pressed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let outcome = queuing.map(|mut hold| {
+        *being_queued() = Some(key);
+        let outcome = queued(config, clock, presses, candidate, &mut hold);
+        *being_queued() = None;
+        outcome
+    });
+    match outcome {
         Some(Ok(())) => presses.clear(key),
         Some(Err(why)) => presses.note(key, clock.now(), why),
+        // The album already being queued: its own press will leave the row as it should.
+        None if *being_queued() == Some(key) => {}
         None => presses.note(key, clock.now(), BUSY.to_string()),
     }
     let location = view.path();
@@ -296,12 +313,14 @@ impl Rows {
         Ok(Some(Self { path, shown }))
     }
 
-    /// What `album`'s row shows at its right: its job's state, or the button; and the note
+    /// What `album`'s row shows at its right: its job's state, or the button and the note
     /// on its last press, if one is shown.
     pub(crate) fn of(&self, album: &Listed) -> String {
         let key = album.scored.candidate.kind_id();
         let shown = self.shown.get(&key);
+        // A job's badge wins over a note: the note was left before the job was made.
         let note = shown
+            .filter(|shown| shown.state.is_none())
             .and_then(|shown| shown.note.as_deref())
             .map_or_else(String::new, |text| {
                 format!("<span class=\"note\">{}</span>", escape(text))

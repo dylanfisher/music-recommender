@@ -1076,8 +1076,14 @@ fn a_press_while_another_is_being_queued_is_answered_at_once_with_a_note_on_its_
         master.contains(&button(RECOMMENDED, "master/100")),
         "{master}"
     );
+    // A second press of the album being queued leaves no note: its own press will show it.
+    assert_eq!(press(addr, RECOMMENDED, "release/2003").status, 303);
     open.send(()).unwrap();
     assert_eq!(first.join().unwrap().status, 303);
+    let body = page(addr, RECOMMENDED);
+    let gus = row(&body, "release/2003");
+    assert!(gus.contains(">Queued</span>"), "{gus}");
+    assert!(!gus.contains("note"), "{gus}");
     let asked: Vec<String> = discogs.received().into_iter().map(|r| r.path).collect();
     assert_eq!(asked, ["/releases/2003"]);
     assert_eq!(jobs(addr).len(), 1);
@@ -1143,6 +1149,41 @@ fn a_master_without_a_main_release_keeps_its_button_and_shows_why_on_its_row() {
         master.contains(&button(RECOMMENDED, "master/100")),
         "{master}"
     );
+}
+
+#[test]
+fn a_job_made_after_a_press_s_note_shows_its_badge_and_not_the_note() {
+    let discogs = discogs(true);
+    let (addr, _, config) = downloads_server("badge-wins", &discogs);
+    assert_eq!(press(addr, RECOMMENDED, "release/2003").status, 303);
+    let body = page(addr, RECOMMENDED);
+    assert!(row(&body, "release/2003").contains("note"), "{body}");
+    // The player queues 2003 within the note's hour.
+    let job = NewJob {
+        release: Release {
+            release_id: 2003,
+            artist: "Made-Up Artist".to_string(),
+            title: "Made-Up Album".to_string(),
+            year: None,
+        },
+        tracklists: vec![vec![Track {
+            position: "1".to_string(),
+            title: "Only".to_string(),
+            seconds: None,
+        }]],
+        format_policy: Policy::Flac,
+        source: Source::Manual,
+        upgrade: None,
+    };
+    Downloads::open(&config.data_dir)
+        .unwrap()
+        .create(&job, 0)
+        .unwrap()
+        .unwrap();
+    let body = page(addr, RECOMMENDED);
+    let gus = row(&body, "release/2003");
+    assert!(gus.contains(">Queued</span>"), "{gus}");
+    assert!(!gus.contains("note"), "{gus}");
 }
 
 #[test]
