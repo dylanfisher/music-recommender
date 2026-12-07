@@ -14,6 +14,9 @@ const HTML: &str = "text/html; charset=utf-8";
 /// The header a 401 names its sign-in in.
 pub(crate) const WWW_AUTHENTICATE: &str = "WWW-Authenticate";
 
+/// The header a 303 names the page to GET in.
+pub(crate) const LOCATION: &str = "Location";
+
 /// Why a request is refused with a status other than 200. The codes are in docs/api.md.
 #[derive(Debug)]
 pub(crate) enum Refusal {

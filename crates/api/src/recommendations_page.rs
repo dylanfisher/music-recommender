@@ -2,7 +2,8 @@
 //! the owner's browser (ADRs 0044 and 0046), open without a sign-in as the status page is
 //! (ADR 0031), in the look `page` gives every page (ADR 0041). The overview shows the head of
 //! each section and a page below it shows one section whole. They read the stored list
-//! through `features::list`, as `POST /v1/recommendations` does, and change nothing.
+//! through `features::list`, as `POST /v1/recommendations` does, and a GET changes nothing;
+//! each album's Download button, and the POST it sends to its page, are `download_button`'s.
 
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -18,6 +19,7 @@ use features::score::Connection;
 use features::sort::{self, Sort};
 use features::today;
 
+use crate::download_button::{Presses, Rows};
 use crate::page::{self, Tab, escape};
 use crate::reply::Reply;
 
@@ -250,7 +252,8 @@ impl View {
         }
     }
 
-    fn path(self) -> String {
+    /// Its path, where a GET reads it and its Download buttons post.
+    pub(crate) fn path(self) -> String {
         match self {
             Self::Overview => PATH.to_string(),
             Self::Section(section) => section.path(),
@@ -326,9 +329,10 @@ pub(crate) fn place(path: &str) -> Place {
 }
 
 /// Answers a GET of `view` with its page: the albums, or why there is no list, with a 200;
-/// a list that can't be read is a 500 with the error. The sub-tabs are on each.
-pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
-    let (code, cards) = match cards(view, config, clock) {
+/// a list that can't be read is a 500 with the error. The sub-tabs are on each, and each
+/// album's download, with the notes `presses` left, while the downloads are on.
+pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock, presses: &Presses) -> Reply {
+    let (code, cards) = match cards(view, config, clock, presses) {
         Ok(cards) => (200, cards),
         Err(error) => (
             500,
@@ -348,7 +352,12 @@ pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
 
 /// The page's cards, or the error that stopped the read: each section's head on the
 /// overview, with a link to its page; on a section's page, all it shows.
-fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, String> {
+fn cards(
+    view: View,
+    config: &Config,
+    clock: &dyn Clock,
+    presses: &Presses,
+) -> Result<String, String> {
     let list = match List::open(config, clock, &Of::Library, &mut |line| println!("{line}")) {
         Ok(list) => list,
         Err(error) => return state(&error).ok_or_else(|| error.to_string()),
@@ -380,6 +389,14 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
+    let downloads = Rows::read(
+        config,
+        clock,
+        presses,
+        &list,
+        view.path(),
+        sections.iter().flat_map(|(_, albums)| albums),
+    )?;
     Ok(sections
         .iter()
         .map(|(section, read)| {
@@ -408,6 +425,7 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
                 &stored,
                 section.words(),
                 &section.none(lately.as_ref()),
+                downloads.as_ref(),
             )
         })
         .collect())
@@ -435,7 +453,7 @@ fn state(error: &ListError) -> Option<String> {
 
 /// A card `id` titled `title`, with `actions` at the right of its header, holding `albums`
 /// as rows, each with the community values of its representative in `stored` and its
-/// reasons in `words`; with no albums, the line `none`.
+/// reasons in `words` and its download from `downloads`; with no albums, the line `none`.
 #[expect(
     clippy::too_many_arguments,
     reason = "a section's card differs from another's in each"
@@ -449,6 +467,7 @@ fn albums<'a>(
     stored: &HashMap<u64, Stored>,
     words: fn(&Connection) -> String,
     none: &str,
+    downloads: Option<&Rows>,
 ) -> String {
     let rows: String = albums
         .into_iter()
@@ -457,7 +476,8 @@ fn albums<'a>(
                 .representative
                 .and_then(|id| stored.get(&id))
                 .and_then(sort::values);
-            row(album, values.as_ref(), words)
+            let download = downloads.map_or_else(String::new, |rows| rows.of(album));
+            row(album, values.as_ref(), words, &download)
         })
         .collect();
     let body = if rows.is_empty() {
@@ -470,8 +490,13 @@ fn albums<'a>(
 
 /// One album as a row: its rank in the list, its title linked to its Discogs page and its
 /// year; its artists; its label and styles; each reason's words; and at the right its
-/// rating with its votes, have and want, when the sync has fetched them.
-fn row(album: &Listed, values: Option<&Values>, words: fn(&Connection) -> String) -> String {
+/// rating with its votes, have and want, when the sync has fetched them, and `download`.
+fn row(
+    album: &Listed,
+    values: Option<&Values>,
+    words: fn(&Connection) -> String,
+    download: &str,
+) -> String {
     // The feedback's names for a candidate's kind are Discogs's paths for its page.
     let (kind, id) = album.scored.candidate.kind_id();
     let year = album.year.map_or_else(String::new, |year| {
@@ -535,7 +560,7 @@ fn row(album: &Listed, values: Option<&Values>, words: fn(&Connection) -> String
     };
     format!(
         "<li><div class=\"album\"><span><span class=\"muted\">{}.</span> {}{year}</span>\
-         <span>{}</span>{about}{reasons}</div>{community}</li>\n",
+         <span>{}</span>{about}{reasons}</div>{community}{download}</li>\n",
         album.rank,
         page::discogs_link(kind.name(), id, &album.title),
         escape(&artists.join(", ")),

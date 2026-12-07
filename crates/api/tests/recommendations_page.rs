@@ -11,6 +11,8 @@ mod client;
 mod clock;
 #[path = "../../features/tests/support/generated.rs"]
 mod generated;
+#[path = "../../sources/tests/support/stub.rs"]
+mod stub;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
@@ -22,10 +24,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use client::{NEW_TAB, bearer, fetch, get_with, post, post_with, send};
+use client::{NEW_TAB, Page, bearer, fetch, get_with, post, post_with, send};
 use clock::{FakeClock, START};
 use config::Config;
 use features::clock::Clock as _;
+use features::download::{Downloads, NewJob, Policy, Release, Source, Track};
 use features::import;
 use features::list::{Filter, List, Of, SeedSlots};
 use features::profile::{self, Album, Profile};
@@ -34,6 +37,7 @@ use features::sort::Sort;
 use features::status::{Community, Tier, Values};
 use features::today;
 use serde_json::json;
+use stub::Stub;
 
 const PATH: &str = "/status/recommendations";
 const LATELY: &str = "/status/recommendations/lately";
@@ -678,7 +682,7 @@ fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
             .unwrap_or_else(|| panic!("{body}"));
         assert!(tabs < nav, "{body}");
         assert!(nav < body.find("<section").unwrap(), "{body}");
-        // Nothing to fill in and nothing that changes, so no page reloads itself.
+        // No page reloads itself, and with the downloads off no album has a button.
         assert!(!body.contains("http-equiv"), "{body}");
         assert!(!body.contains("<form"), "{body}");
         assert!(!body.contains(support::PLAYER_TOKEN), "{body}");
@@ -688,10 +692,15 @@ fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
 #[test]
 fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
     let (addr, _, _) = server("others", &Setup::Nothing, None);
-    // A POST is a POST like any other: the bearer first, then no route.
-    let reply = send(addr, &post_with(PATH, &[], "{}"));
-    assert_eq!(reply.status, 401, "{reply:?}");
-    assert_eq!(send(addr, &post(PATH, "{}")).status, 404);
+    // A POST is the Download button's form, refused from anywhere but the pages, with or
+    // without the bearer.
+    for path in [PATH, TODAY] {
+        for raw in [post_with(path, &[], "{}"), post(path, "{}")] {
+            let page = fetch(addr, &raw);
+            assert_eq!(page.status, 403, "{path}: {page:?}");
+            assert_eq!(page.header("content-type"), Some(HTML));
+        }
+    }
     // The paths are matched whole: a GET of another path below the overview's is a page
     // that isn't there, and any other GET the 405 every unknown path's GET is.
     for path in [
@@ -716,15 +725,322 @@ fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
             let raw = format!("{method} {path} HTTP/1.1\r\nHost: test\r\n\r\n");
             let reply = send(addr, raw.as_bytes());
             assert_eq!(reply.status, 405, "{method} {path}: {reply:?}");
-            assert_eq!(reply.header("allow"), Some("GET"), "{method} {path}");
+            assert_eq!(reply.header("allow"), Some("GET, POST"), "{method} {path}");
         }
         let with_body = get_with(path, &["Content-Length: 2"]);
         let reply = send(addr, &[with_body, b"{}".to_vec()].concat());
         assert_eq!(reply.status, 400, "{path}: {reply:?}");
         assert_eq!(reply.code(), "bad_request");
     }
-    // A POST to a section's page is a POST like any other too.
-    assert_eq!(send(addr, &post(TODAY, "{}")).status, 404);
+    // A POST below the overview that isn't a page is a POST like any other.
+    assert_eq!(
+        send(addr, &post("/status/recommendations/x", "{}")).status,
+        404
+    );
+}
+
+/// The headers a browser sends with a page's form, served at `Host: test`.
+const FORM: [&str; 2] = [
+    "Origin: http://test",
+    "Content-Type: application/x-www-form-urlencoded",
+];
+
+/// A made-up release with headings and an index track, in the API's shape.
+const INDEX_TRACK_JSON: &str =
+    include_str!("../../sources/tests/fixtures/discogs-api/release-index-track.json");
+
+/// A stub Discogs API that answers each release request with `INDEX_TRACK_JSON` under the id
+/// asked for; with `failing`, Gus Other's 2003 isn't there and the First Album's main
+/// release, 1001, repeats a position.
+fn discogs(failing: bool) -> Stub {
+    Stub::start(move |request| match request.release_id() {
+        2003 if failing => stub::reply(404, &[], "{}"),
+        1001 if failing => stub::reply(
+            200,
+            &[],
+            r#"{"id": 1001, "title": "T", "artists": [{"name": "A", "join": ""}],
+                "tracklist": [{"position": "1", "title": "x", "duration": ""},
+                              {"position": "1", "title": "y", "duration": ""}]}"#,
+        ),
+        id => stub::reply(
+            200,
+            &[],
+            &INDEX_TRACK_JSON.replacen("\"id\": 5151", &format!("\"id\": {id}"), 1),
+        ),
+    })
+}
+
+/// A server for `test` with the list scored and the downloads on, its Discogs client sending
+/// to `discogs`; its clock and its config.
+fn downloads_server(test: &str, discogs: &Stub) -> (SocketAddr, Arc<FakeClock>, Config) {
+    let path = config_file(test, None);
+    let dir = path.parent().unwrap();
+    let tables = format!(
+        "[slskd]\nurl = \"http://127.0.0.1:9\"\napi_key = \"made-up-slskd-key\"\n\
+         downloads_dir = \"{}\"\n[staging]\ndir = \"{}\"\n",
+        dir.join("slskd").display(),
+        dir.join("staging").display()
+    );
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(tables.as_bytes())
+        .unwrap();
+    let config = config::load(&path).unwrap();
+    import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
+    profile::keep(
+        &seeds(),
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
+    rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
+    let clock = Arc::new(FakeClock::new());
+    let addr = client::serve_discogs(config, clock.clone(), &discogs.url);
+    (addr, clock, config::load(&path).unwrap())
+}
+
+/// Presses the Download button of `album` (`master/100`) on the page at `path`.
+fn press(addr: SocketAddr, path: &str, album: &str) -> Page {
+    let body = format!("album={}", album.replace('/', "%2F"));
+    fetch(addr, &post_with(path, &FORM, &body))
+}
+
+/// The row of `page` whose album links to `album` (`master/100`).
+fn row<'a>(page: &'a str, album: &str) -> &'a str {
+    let link = format!("https://www.discogs.com/{album}\"");
+    page.split("<li>")
+        .find(|row| row.contains(&link))
+        .unwrap_or_else(|| panic!("no row for {album}\n{page}"))
+}
+
+/// The button in a row for `album` on the page at `path`.
+fn button(path: &str, album: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"{path}\"><button class=\"button button-outline \
+         button-sm\" name=\"album\" value=\"{album}\">Download</button></form>"
+    )
+}
+
+#[test]
+fn with_the_downloads_on_every_album_has_a_button_that_posts_to_its_page() {
+    let discogs = discogs(false);
+    let (addr, _, config) = downloads_server("buttons", &discogs);
+    let before = support::files(&config.data_dir);
+    for (path, _) in PAGES {
+        let body = page(addr, path);
+        let rows: Vec<&str> = body.split("<li>").skip(1).collect();
+        assert!(!rows.is_empty(), "{path}");
+        for row in rows {
+            let (kind, id) = &links(row)[0];
+            let album = format!("{kind}/{id}");
+            assert!(
+                row.contains(&button(path, &album)),
+                "{path}: {album}\n{row}"
+            );
+        }
+    }
+    // Showing the buttons asks Discogs nothing, and looking up the jobs writes nothing: there
+    // is no downloads database yet.
+    assert!(discogs.received().is_empty());
+    assert_eq!(support::files(&config.data_dir), before);
+}
+
+/// The jobs in the store, as `POST /v1/downloads/list` sends them.
+fn jobs(addr: SocketAddr) -> Vec<serde_json::Value> {
+    let reply = send(
+        addr,
+        &post("/v1/downloads/list", r#"{"epoch": null, "after": 0}"#),
+    );
+    assert_eq!(reply.body["ok"], true, "{reply:?}");
+    reply.body["jobs"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_press_queues_the_album_s_release_and_its_row_shows_the_job_in_place_of_the_button() {
+    let discogs = discogs(false);
+    let (addr, _, config) = downloads_server("press", &discogs);
+    // Gus Other's 2003 from the overview, a release on its own.
+    let pressed = press(addr, PATH, "release/2003");
+    assert_eq!(pressed.status, 303, "{pressed:?}");
+    assert_eq!(pressed.header("location"), Some(PATH));
+    assert_eq!(discogs.next_request().path, "/releases/2003");
+    let job = Downloads::open(&config.data_dir)
+        .unwrap()
+        .job(1, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (job.source, job.format_policy, job.release.release_id),
+        (Source::Recommendation, Policy::Flac, 2003)
+    );
+    let tracklists = Downloads::open(&config.data_dir)
+        .unwrap()
+        .tracklists(1)
+        .unwrap();
+    let positions: Vec<Vec<&str>> = tracklists
+        .iter()
+        .map(|list| list.iter().map(|track| track.position.as_str()).collect())
+        .collect();
+    assert_eq!(
+        positions,
+        [vec!["A1", "A2a", "A2b", "B1"], vec!["A1", "A2a+A2b", "B1"]]
+    );
+    // On every page that shows it, its row has the job's state and no button.
+    for path in [PATH, RECOMMENDED] {
+        let body = page(addr, path);
+        let gus = row(&body, "release/2003");
+        assert!(gus.contains(">Queued</span>"), "{path}\n{gus}");
+        assert!(!gus.contains("<form"), "{path}\n{gus}");
+    }
+    // The First Album, a master, from the Recommended page: its main release, 1001.
+    let pressed = press(addr, RECOMMENDED, "master/100");
+    assert_eq!(pressed.header("location"), Some(RECOMMENDED));
+    assert_eq!(discogs.next_request().path, "/releases/1001");
+    let band = page(addr, RECOMMENDED);
+    assert!(
+        row(&band, "master/100").contains(">Queued</span>"),
+        "{band}"
+    );
+    // The jobs are the player's shape: the same fields as one it creates, and the source
+    // the contract names.
+    let snapshot = json!({"release_id": 4242, "artist": "A", "title": "T", "year": null,
+        "tracklists": [[{"position": "1", "title": "x", "seconds": null}]]});
+    let created = send(
+        addr,
+        &post(
+            "/v1/downloads/create",
+            &json!({"snapshot": snapshot, "source": "manual"}).to_string(),
+        ),
+    );
+    assert_eq!(created.body["ok"], true, "{created:?}");
+    let jobs = jobs(addr);
+    let fields = |job: &serde_json::Value| {
+        let mut keys: Vec<String> = job.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(jobs.len(), 3);
+    assert_eq!(fields(&jobs[0]), fields(&jobs[2]));
+    assert_eq!(jobs[0]["source"], "recommendation");
+    assert_eq!(jobs[0]["format_policy"], "flac");
+    assert_eq!(jobs[1]["release"]["release_id"], 1001);
+    assert_eq!(
+        jobs[0]["release"],
+        json!({"release_id": 2003, "artist": "Made-Up Artist & Other Made-Up Artist",
+               "title": "Made-Up Suite Album", "year": 1999})
+    );
+}
+
+#[test]
+fn a_press_that_makes_no_job_shows_its_reason_on_the_row_after_the_303() {
+    let discogs = discogs(true);
+    let (addr, clock, config) = downloads_server("reasons", &discogs);
+    // Discogs doesn't have the release, and the master's main release doesn't fit: each row
+    // says so beside its button, on every page that shows it, and nothing is queued.
+    for (album, path, words) in [
+        ("release/2003", PATH, "Discogs has no release 2003"),
+        (
+            "master/100",
+            RECOMMENDED,
+            "release 1001 has tracks without a position, or two with the same one",
+        ),
+    ] {
+        let pressed = press(addr, path, album);
+        assert_eq!(pressed.status, 303, "{album}: {pressed:?}");
+        assert_eq!(pressed.header("location"), Some(path));
+        for shown in [PATH, RECOMMENDED] {
+            let body = page(addr, shown);
+            let row = row(&body, album);
+            assert!(
+                row.contains(&format!("<span class=\"note\">{words}</span>")),
+                "{shown}: {album}\n{row}"
+            );
+            assert!(
+                row.contains(&button(shown, album)),
+                "{shown}: {album}\n{row}"
+            );
+        }
+    }
+    assert_eq!(jobs(addr), Vec::<serde_json::Value>::new());
+    assert_eq!(discogs.received().len(), 2);
+    // A job the player made for Cora Seed's 2002: its row shows the job, and a press that
+    // comes anyway, from a page loaded before it, shows why it made none.
+    let job = NewJob {
+        release: Release {
+            release_id: 2002,
+            artist: "Cora Seed".to_string(),
+            title: "Second Album".to_string(),
+            year: None,
+        },
+        tracklists: vec![vec![Track {
+            position: "1".to_string(),
+            title: "Only".to_string(),
+            seconds: None,
+        }]],
+        format_policy: Policy::Flac,
+        source: Source::Manual,
+        upgrade: None,
+    };
+    let id = Downloads::open(&config.data_dir)
+        .unwrap()
+        .create(&job, 0)
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_eq!(press(addr, MISSING, "release/2002").status, 303);
+    let body = page(addr, MISSING);
+    let cora = row(&body, "release/2002");
+    assert!(cora.contains(">Queued</span>"), "{cora}");
+    assert!(
+        cora.contains(&format!(
+            "<span class=\"note\">job {id} for this release isn&#39;t done</span>"
+        )),
+        "{cora}"
+    );
+    // A note shows for an hour; then the row is as it was.
+    clock.sleep(Duration::from_hours(1));
+    let body = page(addr, PATH);
+    assert!(!row(&body, "release/2003").contains("note"), "{body}");
+    assert!(row(&body, "release/2003").contains(&button(PATH, "release/2003")));
+}
+
+#[test]
+fn the_button_s_form_is_refused_from_elsewhere_with_another_field_and_with_the_downloads_off() {
+    let discogs = discogs(false);
+    let (addr, _, _) = downloads_server("refused", &discogs);
+    let body = "album=release%2F2003";
+    // Another site's page, or no page at all.
+    for origin in [None, Some("Origin: http://other"), Some("Origin: null")] {
+        let headers: Vec<&str> = origin.into_iter().collect();
+        let page = fetch(addr, &post_with(PATH, &headers, body));
+        assert_eq!(page.status, 403, "{origin:?}: {page:?}");
+        assert!(page.body.contains("own pages"), "{}", page.body);
+    }
+    // A form that isn't the button's.
+    for form in [
+        "",
+        "album=release%2F2003&album=release%2F2003",
+        "other=1",
+        "album=2003",
+        "album=artist%2F2003",
+        "album=release%2F0",
+        "album=release%2F%2B3",
+        "album=release%2Fx",
+    ] {
+        let page = fetch(addr, &post_with(TODAY, &FORM, form));
+        assert_eq!(page.status, 400, "{form}: {page:?}");
+        assert!(page.body.contains("Not queued"), "{form}: {}", page.body);
+    }
+    assert!(discogs.received().is_empty());
+    assert_eq!(jobs(addr), Vec::<serde_json::Value>::new());
+    // With the downloads off, a press is refused and says why.
+    let (off, _, _) = server("refused-off", &Setup::Scored, None);
+    let page = fetch(off, &post_with(PATH, &FORM, body));
+    assert_eq!(page.status, 400, "{page:?}");
+    assert!(page.body.contains("downloads are off"), "{}", page.body);
+    assert!(discogs.received().is_empty());
 }
 
 /// Each page's time and size on 1M generated releases scored from 4,000 seeds, as the

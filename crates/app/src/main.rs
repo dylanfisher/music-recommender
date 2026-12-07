@@ -214,6 +214,7 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
             let api_config = Arc::clone(&config);
             let api_clock: Arc<dyn Clock> = Arc::new(SystemClock);
             let api_rescore = rescore.clone();
+            let api_discogs = Arc::new(client(&config));
             keep("the API", move || {
                 api::serve(
                     &listener,
@@ -224,6 +225,7 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
                     &SeedSlots::new(api::SEED_REQUESTS),
                     &Kept::default(),
                     &backups,
+                    &api_discogs,
                 )
             });
             if let Some(settings) = &config.downloads {

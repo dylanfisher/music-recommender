@@ -11,7 +11,7 @@ use features::backup::Requests;
 
 use crate::form;
 use crate::page::{self, Tab, escape};
-use crate::reply::Reply;
+use crate::reply::{LOCATION, Reply};
 use crate::request::{self, Request};
 use crate::status;
 
@@ -243,7 +243,7 @@ fn see_other(location: &'static str) -> Reply {
     let html = format!("<p><a href=\"{location}\">Continue</a></p>\n");
     Reply::html(
         303,
-        vec![("Location", location.into())],
+        vec![(LOCATION, location.into())],
         page::document(Tab::Backups, &html),
     )
 }

@@ -18,12 +18,17 @@ use features::clock::{Clock, SystemClock};
 use features::list::SeedSlots;
 use features::rediscover::Kept;
 use features::rescore::Requests;
+use features::snapshot::Client;
 use serde_json::Value;
 
 use crate::support;
 
 /// The attributes of a link that leaves the service: it opens in a new tab.
 pub(crate) const NEW_TAB: &str = "target=\"_blank\" rel=\"noopener\"";
+
+/// Where the server's Discogs client sends when a test gives no stub: a port nothing
+/// listens on, so a request fails at once.
+const NO_DISCOGS: &str = "http://127.0.0.1:9";
 
 /// Serves the API for `config` with `limits` on a free port, and returns its address.
 pub(crate) fn serve(config: config::Config, limits: Limits) -> SocketAddr {
@@ -70,6 +75,7 @@ pub(crate) fn serve_slots(
         rescore,
         seed_slots,
         backup::Requests::default(),
+        NO_DISCOGS,
     )
 }
 
@@ -86,6 +92,24 @@ pub(crate) fn serve_backups(
         Requests::default(),
         SeedSlots::new(api::SEED_REQUESTS),
         backups,
+        NO_DISCOGS,
+    )
+}
+
+/// `serve_at`, with the Discogs client sending to the stub at `discogs`.
+pub(crate) fn serve_discogs(
+    config: config::Config,
+    clock: Arc<dyn Clock>,
+    discogs: &str,
+) -> SocketAddr {
+    serve_all(
+        config,
+        api::LIMITS,
+        clock,
+        Requests::default(),
+        SeedSlots::new(api::SEED_REQUESTS),
+        backup::Requests::default(),
+        discogs,
     )
 }
 
@@ -97,8 +121,10 @@ fn serve_all(
     rescore: Requests,
     seed_slots: SeedSlots,
     backups: backup::Requests,
+    discogs: &str,
 ) -> SocketAddr {
     let config = Arc::new(config);
+    let discogs = Arc::new(Client::new(discogs, support::TOKEN));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     thread::spawn(move || {
@@ -111,6 +137,7 @@ fn serve_all(
             &seed_slots,
             &Kept::default(),
             &backups,
+            &discogs,
         )
     });
     addr

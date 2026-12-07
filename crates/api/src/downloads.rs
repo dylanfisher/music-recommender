@@ -26,8 +26,9 @@ const MAX_MACHINE_CHARS: usize = 64;
 /// A `list` reply stops before its jobs pass this many bytes, under the player's 1 MB cap.
 const MAX_PAGE_BYTES: usize = 768 * 1024;
 
-/// Why the downloads are off, for `config` and the `downloads_off` code.
-const OFF_REASON: &str = "the service's config has no [slskd] and [staging] tables";
+/// Why the downloads are off, for `config`, the `downloads_off` code and the recommendations
+/// pages' Download button.
+pub(crate) const OFF_REASON: &str = "the service's config has no [slskd] and [staging] tables";
 
 /// The routes under `/v1/downloads/`.
 pub(crate) const ROUTES: [&str; 9] = [
@@ -166,8 +167,17 @@ fn create(body: &Map<String, Value>, store: &mut Downloads, now: i64) -> Result<
         source,
         upgrade,
     };
-    let created = store.create(&job, now).map_err(internal)?;
-    Ok(answered(unlossy(created)?))
+    Ok(answered(queue(&job, store, now)?))
+}
+
+/// Queues `job` in `store`: the one way a job is made, for `create` and the recommendations
+/// pages' Download button. A refusal is the store's; an upgrade with a lossy policy is a 400.
+pub(crate) fn queue(
+    job: &NewJob,
+    store: &mut Downloads,
+    now: i64,
+) -> Result<Result<Job, Refused>, Refusal> {
+    unlossy(store.create(job, now).map_err(internal)?)
 }
 
 /// `retry`: back to the state the failed stage resumes from.

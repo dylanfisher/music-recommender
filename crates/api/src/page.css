@@ -127,6 +127,8 @@ tbody tr:hover { background: var(--hover); }
 /* Lists of albums */
 .album { flex: 1 1 18rem; min-width: 0; display: grid; gap: 0.125rem; overflow-wrap: anywhere; }
 .album .reason { color: var(--muted-foreground); font-size: 0.8125rem; }
+.download { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-end; }
+.download .note { color: var(--destructive); font-size: 0.8125rem; overflow-wrap: anywhere; }
 
 /* Alert */
 .alert { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 1rem; display: grid; gap: 0.125rem; background: var(--card); }

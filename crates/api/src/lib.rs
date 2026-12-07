@@ -1,7 +1,8 @@
 //! The HTTP API the player talks to: a small HTTP/1.1 server on `std::net` (ADR 0008), the
 //! bearer-token check, size caps on what it reads, and the routes in `docs/api.md`; and the
 //! owner's status page, `GET /status`, open without a sign-in (ADR 0031), with its backup
-//! settings page and forms (ADR 0040) and its recommendations page (ADR 0044). The downloads'
+//! settings page and forms (ADR 0040) and its recommendations page (ADR 0044), whose albums
+//! each have a Download button (ADR 0047). The downloads'
 //! job shape and snapshot reader are public for the commands, which print and read the same
 //! JSON.
 //!
@@ -23,11 +24,13 @@ use features::clock::Clock;
 use features::list::SeedSlots;
 use features::rediscover::Kept;
 use features::rescore::Requests;
+use features::snapshot::Client;
 use features::status::Counted;
 
 mod backup;
 mod body;
 mod community;
+mod download_button;
 pub mod downloads;
 mod feedback;
 mod form;
@@ -44,6 +47,7 @@ mod sync_status;
 mod threads;
 mod token;
 
+use download_button::Presses;
 use reply::{Refusal, Reply};
 use request::{Deadline, ReadError};
 
@@ -95,7 +99,8 @@ pub const LIMITS: Limits = Limits {
 /// Serves the API on `listener` forever. The status page reads the time from `clock`; a
 /// profile kept asks `rescore` for the scores' rebuild; Rediscover keeps its seeds' read in
 /// `rediscover`, shared by every request; the status page's forms ask `backups` for a backup.
-/// The status page and the sync status share the sync's counts, kept here (ADR 0042).
+/// The status page and the sync status share the sync's counts, kept here (ADR 0042). The
+/// recommendations pages' Download button fetches a release with `discogs`.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is a part the app makes and every request's thread shares"
@@ -109,9 +114,11 @@ pub fn serve(
     seed_slots: &SeedSlots,
     rediscover: &Kept,
     backups: &Backups,
+    discogs: &Arc<Client>,
 ) -> ! {
     let active = Arc::new(AtomicUsize::new(0));
     let counted = Counted::default();
+    let presses = Presses::new(Arc::clone(discogs));
     loop {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -138,6 +145,7 @@ pub fn serve(
             rediscover: rediscover.clone(),
             backups: backups.clone(),
             counted: counted.clone(),
+            presses: presses.clone(),
         };
         thread::spawn(move || {
             let _slot = slot;
@@ -149,13 +157,15 @@ pub fn serve(
 }
 
 /// What every request's thread shares with the others: the scores' rebuild requests, the
-/// seed lists' slots, Rediscover's kept seeds, the backups' requests and the sync's counts.
+/// seed lists' slots, Rediscover's kept seeds, the backups' requests, the sync's counts and
+/// the Download button's presses.
 struct Shared {
     rescore: Requests,
     seed_slots: SeedSlots,
     rediscover: Kept,
     backups: Backups,
     counted: Counted,
+    presses: Presses,
 }
 
 /// A connection's place in the count, given back when its thread ends, panics included.
@@ -210,6 +220,7 @@ fn answer(
                 &shared.rediscover,
                 &shared.backups,
                 &shared.counted,
+                &shared.presses,
             ),
             false,
         ),

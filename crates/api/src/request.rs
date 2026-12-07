@@ -282,13 +282,14 @@ pub(crate) fn read(
     })
 }
 
-/// The methods `path` takes, for `Allow`: the status and recommendations pages GET, the
-/// backup settings page GET and its form's POST, every other path POST.
+/// The methods `path` takes, for `Allow`: the status page GET, the backup settings page and
+/// the recommendations pages GET and their forms' POST, every other path POST.
 fn allowed(path: &str) -> &'static str {
+    const PAGE_AND_FORM: &str = "GET, POST";
     match path {
-        backup::PATH => "GET, POST",
+        backup::PATH => PAGE_AND_FORM,
         status::PATH => PAGE_METHOD,
-        _ if View::at(path).is_some() => PAGE_METHOD,
+        _ if View::at(path).is_some() => PAGE_AND_FORM,
         _ => METHOD,
     }
 }

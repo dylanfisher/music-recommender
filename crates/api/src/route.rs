@@ -9,6 +9,7 @@ use features::rescore::Requests;
 use features::status::Counted;
 use serde_json::{Map, Value};
 
+use crate::download_button::{self, Presses};
 use crate::reply::{Refusal, Reply};
 use crate::request::Request;
 use crate::{
@@ -64,14 +65,14 @@ impl Route {
 /// The cap on the body of a POST to `path` with `authorization`, read before the body. The
 /// profile is the one body larger than `Limits::max_body`, and only a client with the token
 /// gets its cap, so no one else can make a thread hold 32 MB: a request to its path without
-/// the token is refused before its body is read. The status page's forms get a few KB.
+/// the token is refused before its body is read. The pages' forms get a few KB.
 pub(crate) fn max_body(
     path: &str,
     authorization: Option<&str>,
     config: &Config,
     limits: &Limits,
 ) -> Result<usize, Refusal> {
-    if backup::is_form(path) {
+    if backup::is_form(path) || recommendations_page::View::at(path).is_some() {
         return Ok(backup::MAX_BODY);
     }
     match Route::at(path) {
@@ -93,10 +94,11 @@ const DOWNLOADS: &str = "/v1/downloads/";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Answers a request read to its end. The token is checked before the path, so a client
-/// without it can't learn which routes exist. The pages' GETs and the status page's two
-/// form POSTs come before it, since a browser can't send the bearer: the pages open without a
-/// sign-in (ADR 0031) and the forms are taken only from the service's own page (ADR 0040),
-/// and ask `backups` for a backup or to read the settings again. A profile kept asks
+/// without it can't learn which routes exist. The pages' GETs and their forms' POSTs come
+/// before it, since a browser can't send the bearer: the pages open without a sign-in (ADR
+/// 0031) and the forms are taken only from the service's own pages (ADR 0040). The status
+/// page's ask `backups` for a backup or to read the settings again; the recommendations
+/// pages' Download button queues a job with `presses` (ADR 0047). A profile kept asks
 /// `rescore` for the scores' rebuild; Rediscover and Threads keep their seeds' read in
 /// `kept`, and the status page and the sync status the sync's counts in `counted`.
 #[expect(
@@ -112,10 +114,11 @@ pub(crate) fn answer(
     kept: &Kept,
     backups: &Backups,
     counted: &Counted,
+    presses: &Presses,
 ) -> Reply {
     if request.page {
         if let Some(view) = recommendations_page::View::at(&request.path) {
-            return recommendations_page::answer(view, config, clock);
+            return recommendations_page::answer(view, config, clock, presses);
         }
         return match request.path.as_str() {
             backup::PATH => backup::page(config),
@@ -124,6 +127,9 @@ pub(crate) fn answer(
     }
     if backup::is_form(&request.path) {
         return backup::answer(request, config, backups);
+    }
+    if let Some(view) = recommendations_page::View::at(&request.path) {
+        return download_button::press(view, request, config, clock, presses);
     }
     if !token::authorizes(request.authorization(), config.player_token.secret()) {
         return Refusal::Unauthorized.into();

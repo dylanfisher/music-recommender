@@ -1,0 +1,267 @@
+//! The recommendations pages' Download button (ADR 0047): a form on each album's row that
+//! POSTs to the page it is on, taken only from the service's own pages as the backup forms
+//! are (ADR 0040), and answered with a 303 back to that page. A press fetches the album's
+//! release from the Discogs API (`features::snapshot`) and queues the job as
+//! `POST /v1/downloads/create` does. A row whose album has a job that isn't terminal shows
+//! the job's state instead; a press that made no job leaves a note on its row, which the page
+//! shows after the 303. No button while the downloads are off.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use config::Config;
+use features::candidate::Candidate;
+use features::clock::{Clock, unix_seconds};
+use features::download::{Downloads, State};
+use features::feedback::Kind;
+use features::list::List;
+use features::rescore::Listed;
+use features::snapshot::{self, Client};
+
+use crate::downloads;
+use crate::form;
+use crate::page::{self, Badge, Tab, escape};
+use crate::recommendations_page::View;
+use crate::reply::{LOCATION, Refusal, Reply};
+use crate::request::{NOT_SAME_ORIGIN, Request};
+
+/// The form's one field: the album pressed, `<kind>/<id>` as the Discogs links name it.
+const FIELD: &str = "album";
+
+/// How long a note on a press that made no job stays on its row.
+const NOTE_KEPT: Duration = Duration::from_hours(1);
+
+/// The most notes kept: about a page of albums. The oldest goes first.
+const MAX_NOTES: usize = 100;
+
+/// An album, as its candidate's kind and id.
+type Album = (Kind, u64);
+
+/// The notes on the albums whose press made no job, each with when it was left.
+type Notes = HashMap<Album, (SystemTime, String)>;
+
+/// What the presses share across the server's threads: the Discogs client and the notes.
+#[derive(Clone)]
+pub(crate) struct Presses {
+    client: Arc<Client>,
+    notes: Arc<Mutex<Notes>>,
+}
+
+impl Presses {
+    pub(crate) fn new(client: Arc<Client>) -> Self {
+        Self {
+            client,
+            notes: Arc::default(),
+        }
+    }
+
+    /// Leaves `text` on `album`'s row at `now`, in place of an older note, dropping the
+    /// notes past `NOTE_KEPT` and the oldest past `MAX_NOTES`.
+    fn note(&self, album: Album, now: SystemTime, text: String) {
+        let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        notes.insert(album, (now, text));
+        notes.retain(|_, (at, _)| shown(*at, now));
+        while notes.len() > MAX_NOTES {
+            let oldest = notes
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(&key, _)| key);
+            if let Some(oldest) = oldest {
+                notes.remove(&oldest);
+            }
+        }
+    }
+
+    /// Takes `album`'s note away: its press made a job.
+    fn clear(&self, album: Album) {
+        self.notes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&album);
+    }
+
+    /// The notes still shown at `now`, of the albums in `albums`.
+    fn shown_of(&self, albums: &[Album], now: SystemTime) -> HashMap<Album, String> {
+        let notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        albums
+            .iter()
+            .filter_map(|album| {
+                let (at, text) = notes.get(album)?;
+                shown(*at, now).then(|| (*album, text.clone()))
+            })
+            .collect()
+    }
+}
+
+/// Whether a note left at `at` is still shown at `now`.
+fn shown(at: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(at).unwrap_or_default() < NOTE_KEPT
+}
+
+/// Answers a POST of the button's form to the page `view`: refused with a 403 unless it
+/// comes from a page of this server, and with a 400 while the downloads are off or for a
+/// form that isn't the button's; otherwise the press, and a 303 back to the page.
+pub(crate) fn press(
+    view: View,
+    request: &Request,
+    config: &Config,
+    clock: &dyn Clock,
+    presses: &Presses,
+) -> Reply {
+    if !request.same_origin() {
+        return refused(403, NOT_SAME_ORIGIN);
+    }
+    if config.downloads.is_none() {
+        return refused(
+            400,
+            &format!("The downloads are off: {}.", downloads::OFF_REASON),
+        );
+    }
+    let candidate = match album(&request.body) {
+        Ok(candidate) => candidate,
+        Err(problem) => return refused(400, &problem),
+    };
+    let key = candidate.kind_id();
+    match queued(config, clock, presses, candidate) {
+        Ok(()) => presses.clear(key),
+        Err(why) => presses.note(key, clock.now(), why),
+    }
+    let location = view.path();
+    let html = format!("<p><a href=\"{}\">Continue</a></p>\n", escape(&location));
+    Reply::html(
+        303,
+        vec![(LOCATION, location.into())],
+        page::document(Tab::Recommendations, &html),
+    )
+}
+
+/// Makes `candidate`'s job and queues it, or says why not in words for its row.
+fn queued(
+    config: &Config,
+    clock: &dyn Clock,
+    presses: &Presses,
+    candidate: Candidate,
+) -> Result<(), String> {
+    let job = snapshot::job(config, &presses.client, clock, candidate)
+        .map_err(|problem| problem.to_string())?;
+    let mut store = Downloads::open(&config.data_dir).map_err(|error| error.to_string())?;
+    match downloads::queue(&job, &mut store, unix_seconds(clock.now())) {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(refused)) => Err(refused.to_string()),
+        Err(Refusal::Internal(why) | Refusal::BadRequest(why)) => Err(why),
+        Err(refusal) => Err(format!("{refusal:?}")),
+    }
+}
+
+/// The album a form names in its one field, `master/<id>` or `release/<id>`.
+fn album(body: &[u8]) -> Result<Candidate, String> {
+    let fields = form::parse(body)?;
+    let [(name, value)] = fields.as_slice() else {
+        return Err(format!("The form sends one field, `{FIELD}`."));
+    };
+    if name != FIELD {
+        return Err(format!("The form sent a field it doesn't have, `{name}`."));
+    }
+    let not_one = || format!("`{FIELD}` is a master or a release and its id, not `{value}`.");
+    let (kind, id) = value.split_once('/').ok_or_else(not_one)?;
+    let id: u64 = id
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| id.parse().ok())
+        .flatten()
+        .filter(|&id| id > 0)
+        .ok_or_else(not_one)?;
+    match Kind::parse(kind).ok_or_else(not_one)? {
+        Kind::Master => Ok(Candidate::Master(id)),
+        Kind::Release => Ok(Candidate::Release(id)),
+    }
+}
+
+/// A page refusing a form with `text`, with `code`. The tabs lead back to the pages.
+fn refused(code: u16, text: &str) -> Reply {
+    Reply::html(
+        code,
+        vec![],
+        page::document(Tab::Recommendations, &page::alert("Not queued", text)),
+    )
+}
+
+/// What the rows of one page show for their albums' downloads.
+pub(crate) struct Rows {
+    /// The page's path, which the button posts to.
+    path: String,
+    /// The state of each album's job that isn't terminal.
+    states: HashMap<Album, State>,
+    /// The note on each album whose press made no job.
+    notes: HashMap<Album, String>,
+}
+
+impl Rows {
+    /// What the rows of `albums`, on the page at `path`, show: `None` while the downloads are
+    /// off, when they show nothing. An album's job is its download release's
+    /// ([`List::download_release`]): a master's main release's.
+    ///
+    /// # Errors
+    ///
+    /// When the catalog or the downloads database can't be read.
+    pub(crate) fn read<'a>(
+        config: &Config,
+        clock: &dyn Clock,
+        presses: &Presses,
+        list: &List,
+        path: String,
+        albums: impl IntoIterator<Item = &'a Listed>,
+    ) -> Result<Option<Self>, String> {
+        if config.downloads.is_none() {
+            return Ok(None);
+        }
+        let mut releases = Vec::new();
+        for album in albums {
+            let key = album.scored.candidate.kind_id();
+            if let Some(release) = list.download_release(album).map_err(|e| e.to_string())? {
+                let release = i64::try_from(release).map_err(|e| e.to_string())?;
+                releases.push((key, release));
+            }
+        }
+        let ids: Vec<i64> = releases.iter().map(|&(_, release)| release).collect();
+        let active = Downloads::active(&config.data_dir, &ids).map_err(|e| e.to_string())?;
+        let states = releases
+            .iter()
+            .filter_map(|(key, release)| Some((*key, *active.get(release)?)))
+            .collect();
+        let keys: Vec<Album> = releases.iter().map(|&(key, _)| key).collect();
+        Ok(Some(Self {
+            path,
+            states,
+            notes: presses.shown_of(&keys, clock.now()),
+        }))
+    }
+
+    /// What `album`'s row shows at its right: its job's state, or the button; and the note
+    /// on its last press, if one is shown.
+    pub(crate) fn of(&self, album: &Listed) -> String {
+        let key = album.scored.candidate.kind_id();
+        let note = self.notes.get(&key).map_or_else(String::new, |text| {
+            format!("<span class=\"note\">{}</span>", escape(text))
+        });
+        let action = match self.states.get(&key) {
+            Some(&state) => {
+                let look = match state {
+                    State::Failed(_) => Badge::Failed,
+                    State::NotFound => Badge::Quiet,
+                    _ => Badge::On,
+                };
+                page::badge(look, &state.name().replace('_', " "))
+            }
+            None => format!(
+                "<form method=\"post\" action=\"{}\"><button class=\"button button-outline \
+                 button-sm\" name=\"{FIELD}\" value=\"{}/{}\">Download</button></form>",
+                self.path,
+                key.0.name(),
+                key.1
+            ),
+        };
+        format!("<div class=\"download\">{note}{action}</div>")
+    }
+}
