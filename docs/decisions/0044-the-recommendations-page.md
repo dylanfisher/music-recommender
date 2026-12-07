@@ -54,8 +54,9 @@ breaks it.
   secret: the list's reads never touch the config's keys.
 - **The day's draw** (`features::today`). The day is the UTC day of the service's clock,
   counted from the Unix epoch. Each album of the pool gets a number from 0 to 1 from the day
-  and its kind and id, through SplitMix64's finalizer as the evaluation's split takes one
-  (`evaluate::place`, `rediscover::fraction`), and the pool is ordered by `ln u × √r` for the
+  and its kind and id, through SplitMix64's finalizer (`primitives::hash`, which the
+  evaluation's split also uses; the draw has its own hash of the two, so a change to the
+  split doesn't reshuffle it), and the pool is ordered by `ln u × √r` for the
   album of rank `r` in the stored list: a draw weighted by `1/√r` without replacement
   (Efraimidis and Spirakis), as Rediscover draws. The first 12 in that order that keep one
   album an artist (an album of two artists takes both) and two a label are the day's, shown

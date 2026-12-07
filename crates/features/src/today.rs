@@ -7,12 +7,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use primitives::date::Utc;
-use primitives::hash::fraction;
+use primitives::hash::{fraction, mix};
 
 use crate::clock::unix_seconds;
-use crate::evaluate::place;
 use crate::rescore::Listed;
-use crate::score::VARIOUS;
+use crate::score::{self, VARIOUS};
 use crate::sort;
 
 /// How many albums a day.
@@ -53,7 +52,8 @@ pub fn draw(pool: &[Listed], time: SystemTime) -> Vec<&Listed> {
         .iter()
         .enumerate()
         .map(|(at, album)| {
-            let u = fraction(place(day, album.scored.candidate));
+            let (kind, id) = score::order(album.scored.candidate);
+            let u = fraction(mix(mix(day) ^ mix(id.wrapping_mul(2) | u64::from(kind))));
             #[expect(clippy::cast_precision_loss, reason = "a rank in a list of millions")]
             let weight = (album.rank as f64).sqrt().recip();
             (u.ln() / weight, at)
