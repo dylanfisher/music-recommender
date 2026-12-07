@@ -19,7 +19,7 @@ use config::Config;
 use features::candidate::Candidate;
 use features::clock::Clock as _;
 use features::download::{NewJob, Policy, Release, Source, Track};
-use features::snapshot::{self, Client, Problem, Unfit};
+use features::snapshot::{self, Client, Hold, Problem, Unfit};
 use stub::{Stub, reply};
 
 /// A made-up release, 5151, with headings and an index track, in the API's shape.
@@ -53,6 +53,7 @@ fn track(position: &str, title: &str, seconds: Option<u32>) -> Track {
     }
 }
 
+/// The job for `candidate`: its release found, and fetched from `stub` with no hold.
 fn job(
     config: &Config,
     stub: &Stub,
@@ -60,7 +61,8 @@ fn job(
     candidate: Candidate,
 ) -> Result<NewJob, Problem> {
     let client = Client::new(&stub.url, support::TOKEN);
-    snapshot::job(config, &client, clock, candidate)
+    let release = snapshot::release(config, candidate)?;
+    snapshot::job(config, &client, clock, release, &mut Hold::default())
 }
 
 #[test]
@@ -187,4 +189,49 @@ fn a_release_discogs_doesn_t_send_or_that_doesn_t_fit_is_a_problem_in_words() {
         problem.to_string(),
         "release 6 has tracks without a position, or two with the same one"
     );
+}
+
+#[test]
+fn a_429_or_the_window_s_last_request_holds_the_next_presses_until_then() {
+    let config = bare_config("held");
+    // Release 1 is a 429 asking for 20 s, release 2 takes the window's last request, and any
+    // other is sent.
+    let stub = Stub::start(|request| {
+        let body = INDEX_TRACK_JSON.replacen(
+            "\"id\": 5151",
+            &format!("\"id\": {}", request.release_id()),
+            1,
+        );
+        match request.release_id() {
+            1 => reply(429, &[("Retry-After", "20")], "{}"),
+            2 => reply(200, &[("X-Discogs-Ratelimit-Remaining", "1")], &body),
+            _ => reply(200, &[("X-Discogs-Ratelimit-Remaining", "30")], &body),
+        }
+    });
+    let client = Client::new(&stub.url, support::TOKEN);
+    let clock = FakeClock::new();
+    let mut hold = Hold::default();
+    let mut press = |release| snapshot::job(&config, &client, &clock, release, &mut hold);
+    assert!(matches!(press(1), Err(Problem::Fetch(_))));
+    assert_eq!(stub.received().len(), 1);
+    // Until the 20 s are up, a press asks Discogs nothing and says when to press again.
+    clock.sleep(Duration::from_secs(19));
+    let problem = press(3).unwrap_err();
+    assert!(matches!(problem, Problem::Held(_)), "{problem:?}");
+    assert!(
+        problem.to_string().contains("press again after"),
+        "{problem}"
+    );
+    assert!(stub.received().is_empty());
+    clock.sleep(Duration::from_secs(1));
+    press(3).unwrap();
+    assert_eq!(stub.next_request().path, "/releases/3");
+    // A reply that took the window's last request holds the presses for a window.
+    press(2).unwrap();
+    stub.next_request();
+    clock.sleep(Duration::from_secs(59));
+    assert!(matches!(press(3), Err(Problem::Held(_))));
+    clock.sleep(Duration::from_secs(1));
+    press(3).unwrap();
+    assert_eq!(stub.next_request().path, "/releases/3");
 }

@@ -17,7 +17,7 @@ use features::download::{Downloads, State};
 use features::feedback::Kind;
 use features::list::List;
 use features::rescore::Listed;
-use features::snapshot::{self, Client};
+use features::snapshot::{self, Client, Hold};
 
 use crate::downloads;
 use crate::form;
@@ -45,14 +45,14 @@ type Notes = HashMap<Album, (SystemTime, String)>;
 const BUSY: &str = "another download is being queued; press again";
 
 /// What the presses share across the server's threads: the Discogs client, the lock that
-/// lets one press at a time queue, and the notes.
+/// lets one press at a time queue, with Discogs's hold on the presses, and the notes.
 #[derive(Clone)]
 pub(crate) struct Presses {
     client: Arc<Client>,
     /// Held by the press being queued, from the pacing's read of the sends to the job's
     /// write, so two presses never pace from the same sends and at most one of the server's
-    /// connections waits on Discogs.
-    queuing: Arc<Mutex<()>>,
+    /// connections waits on Discogs. It keeps when Discogs lets the next press ask again.
+    queuing: Arc<Mutex<Hold>>,
     notes: Arc<Mutex<Notes>>,
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn press(
         Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(TryLockError::WouldBlock) => None,
     };
-    match queuing.map(|_queuing| queued(config, clock, presses, candidate)) {
+    match queuing.map(|mut hold| queued(config, clock, presses, candidate, &mut hold)) {
         Some(Ok(())) => presses.clear(key),
         Some(Err(why)) => presses.note(key, clock.now(), why),
         None => presses.note(key, clock.now(), BUSY.to_string()),
@@ -154,14 +154,17 @@ pub(crate) fn press(
     )
 }
 
-/// Makes `candidate`'s job and queues it, or says why not in words for its row.
+/// Makes `candidate`'s job and queues it, unless `hold` holds, or says why not in words for
+/// its row.
 fn queued(
     config: &Config,
     clock: &dyn Clock,
     presses: &Presses,
     candidate: Candidate,
+    hold: &mut Hold,
 ) -> Result<(), String> {
-    let job = snapshot::job(config, &presses.client, clock, candidate)
+    let release = snapshot::release(config, candidate).map_err(|problem| problem.to_string())?;
+    let job = snapshot::job(config, &presses.client, clock, release, hold)
         .map_err(|problem| problem.to_string())?;
     let mut store = Downloads::open(&config.data_dir).map_err(|error| error.to_string())?;
     match downloads::queue(&job, &mut store, unix_seconds(clock.now())) {

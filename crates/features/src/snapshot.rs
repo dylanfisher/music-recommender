@@ -8,20 +8,22 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use catalog::community::Community;
 use catalog::discogs::{Catalog, CatalogError, Reading};
 use catalog::error::DatabaseError;
 use config::Config;
+use primitives::date::{self, Utc};
+use primitives::duration;
 use primitives::fold::without_number_suffix;
-use primitives::{date, duration};
 // The client, for the API, which reaches the Discogs API through here.
 pub use sources::discogs::api::Client;
 use sources::discogs::api::{Credit, Outcome, Reply, Row, Tracklist};
+use sources::discogs::pacing::WINDOW;
 
 use crate::candidate::Candidate;
-use crate::clock::Clock;
+use crate::clock::{Clock, unix_seconds};
 use crate::download::{MAX_TRACKS, NewJob, Policy, Release, Source, Track};
 use crate::sync::{self, REQUESTS_SPAN};
 
@@ -87,6 +89,8 @@ pub enum Problem {
     Fetch(String),
     /// The release's reply doesn't make a snapshot.
     Unfit(Unfit),
+    /// Discogs asked for a pause, and no press asks again before this time.
+    Held(SystemTime),
 }
 
 impl fmt::Display for Problem {
@@ -98,6 +102,14 @@ impl fmt::Display for Problem {
             Self::Database(error) => error.fmt(f),
             Self::Fetch(why) => f.write_str(why),
             Self::Unfit(unfit) => unfit.fmt(f),
+            Self::Held(until) => {
+                let until = Utc::from_unix(unix_seconds(*until));
+                write!(
+                    f,
+                    "Discogs asked for a pause; press again after {:02}:{:02}:{:02} UTC",
+                    until.hour, until.minute, until.second
+                )
+            }
         }
     }
 }
@@ -132,29 +144,67 @@ pub(crate) fn release_of(
     }
 }
 
-/// The job for `candidate`, from the recommendations, with [`POLICY`]: its release fetched
-/// with `client` once the pacing allows, waiting on `clock`, and made a snapshot.
+/// The release a download of `candidate` fetches: a release itself, a master its main
+/// release from the catalog.
 ///
 /// # Errors
 ///
-/// When there is no catalog for a master or it has no such master, a database fails,
-/// Discogs doesn't send the release, or its reply doesn't make a snapshot.
-pub fn job(
-    config: &Config,
-    client: &Client,
-    clock: &dyn Clock,
-    candidate: Candidate,
-) -> Result<NewJob, Problem> {
-    let release_id = match candidate {
-        Candidate::Release(id) => id,
+/// When there is no catalog for a master, it has no such master, or the catalog fails.
+pub fn release(config: &Config, candidate: Candidate) -> Result<u64, Problem> {
+    match candidate {
+        Candidate::Release(id) => Ok(id),
         Candidate::Master(id) => {
             let Reading::Open(catalog) = Catalog::open_read_only(&config.data_dir)? else {
                 return Err(Problem::NoCatalog);
             };
-            release_of(&catalog, candidate)?.ok_or(Problem::NoMaster(id))?
+            release_of(&catalog, candidate)?.ok_or(Problem::NoMaster(id))
         }
-    };
-    let not_sent = match fetch(config, client, clock, release_id)?.outcome {
+    }
+}
+
+/// When the presses may ask Discogs again: Discogs's last 429 or a reply that took the last
+/// request of its window holds them until then (ADR 0047). A press is the owner's request,
+/// so the sync's pause doesn't hold it.
+#[derive(Debug, Default)]
+pub struct Hold {
+    until: Option<SystemTime>,
+}
+
+impl Hold {
+    /// Holds the presses after `reply`, received at `now`: until its 429's `Retry-After`, a
+    /// window without one, and a window when its `Remaining` says it took the window's last
+    /// request, as the sync's pacer reads it.
+    fn after<T>(&mut self, reply: &Reply<T>, now: SystemTime) {
+        let limited = match reply.outcome {
+            Outcome::RateLimited(retry_after) => Some(now + retry_after.unwrap_or(WINDOW)),
+            _ => None,
+        };
+        let spent = matches!(reply.rate_limit.remaining, Some(0 | 1)).then(|| now + WINDOW);
+        self.until = limited.max(spent);
+    }
+}
+
+/// The job for release `release_id`, from the recommendations, with [`POLICY`]: the release
+/// fetched with `client` once the pacing and `hold` allow, waiting on `clock`, and made a
+/// snapshot. The reply's limits set `hold` for the next press.
+///
+/// # Errors
+///
+/// While `hold` holds, when a database fails, Discogs doesn't send the release, or its
+/// reply doesn't make a snapshot.
+pub fn job(
+    config: &Config,
+    client: &Client,
+    clock: &dyn Clock,
+    release_id: u64,
+    hold: &mut Hold,
+) -> Result<NewJob, Problem> {
+    if let Some(until) = hold.until.filter(|&until| until > clock.now()) {
+        return Err(Problem::Held(until));
+    }
+    let reply = fetch(config, client, clock, release_id)?;
+    hold.after(&reply, clock.now());
+    let not_sent = match reply.outcome {
         Outcome::Found { values, .. } => return job_of(release_id, &values),
         Outcome::NotFound => format!("Discogs has no release {release_id}"),
         Outcome::Refused(status) => {

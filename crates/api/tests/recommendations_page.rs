@@ -1062,6 +1062,36 @@ fn a_press_while_another_is_being_queued_is_answered_at_once_with_a_note_on_its_
 }
 
 #[test]
+fn after_a_429_the_presses_wait_without_asking_discogs_and_say_until_when() {
+    let discogs = Stub::start(|request| match request.release_id() {
+        2003 => stub::reply(429, &[("Retry-After", "20")], "{}"),
+        id => stub::reply(
+            200,
+            &[],
+            &INDEX_TRACK_JSON.replacen("\"id\": 5151", &format!("\"id\": {id}"), 1),
+        ),
+    });
+    let (addr, clock, _) = downloads_server("held", &discogs);
+    assert_eq!(press(addr, RECOMMENDED, "release/2003").status, 303);
+    assert_eq!(discogs.received().len(), 1);
+    // The next press, of another album, within the 20 s, asks Discogs nothing.
+    clock.sleep(Duration::from_secs(10));
+    assert_eq!(press(addr, RECOMMENDED, "master/100").status, 303);
+    assert!(discogs.received().is_empty());
+    let body = page(addr, RECOMMENDED);
+    let master = row(&body, "master/100");
+    assert!(
+        master.contains("Discogs asked for a pause; press again after "),
+        "{master}"
+    );
+    assert_eq!(jobs(addr), Vec::<serde_json::Value>::new());
+    // Once they are up, it queues.
+    clock.sleep(Duration::from_secs(10));
+    assert_eq!(press(addr, RECOMMENDED, "master/100").status, 303);
+    assert_eq!(jobs(addr).len(), 1);
+}
+
+#[test]
 fn the_button_s_form_is_refused_from_elsewhere_with_another_field_and_with_the_downloads_off() {
     let discogs = discogs(false);
     let (addr, _, _) = downloads_server("refused", &discogs);
