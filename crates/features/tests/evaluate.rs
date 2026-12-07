@@ -127,7 +127,7 @@ fn a_hidden_master_takes_all_its_albums_and_untagged_albums_stay() {
 }
 
 #[test]
-fn a_hidden_candidate_is_played_when_an_album_of_it_has_plays() {
+fn a_hidden_candidate_is_played_when_an_album_of_it_has_plays_or_loves() {
     let config = config("played");
     let catalog = catalog_support::open(&config.data_dir);
     let mut profile = every_release();
@@ -144,7 +144,20 @@ fn a_hidden_candidate_is_played_when_an_album_of_it_has_plays() {
         .find(|album| album.discogs_release_id == Some(1002))
         .unwrap();
     replayed.plays = 1;
-    let hidden = [Candidate::Master(100), Candidate::Release(2003)].into();
+    // 2005, never played but with a loved track, which the seed weight counts as plays.
+    let loved = profile
+        .albums
+        .iter_mut()
+        .find(|album| album.discogs_release_id == Some(2005))
+        .unwrap();
+    loved.plays = 0;
+    loved.loved = 1;
+    let hidden = [
+        Candidate::Master(100),
+        Candidate::Release(2003),
+        Candidate::Release(2005),
+    ]
+    .into();
     let ranked = evaluate::rank(&profile, &catalog, &hidden, None, 1.0).unwrap();
     let played: Vec<(Candidate, bool)> = ranked
         .hidden
@@ -155,7 +168,8 @@ fn a_hidden_candidate_is_played_when_an_album_of_it_has_plays() {
         played,
         [
             (Candidate::Master(100), true),
-            (Candidate::Release(2003), false)
+            (Candidate::Release(2003), false),
+            (Candidate::Release(2005), true)
         ]
     );
 }

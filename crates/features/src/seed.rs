@@ -421,7 +421,7 @@ fn role_weight(name: &str) -> f64 {
 /// `LOVED_PLAYS` plays, over its track count, so 2 tracks played 40 times are 20 listens
 /// and 20 tracks played 40 times are 2 (ADR 0043). The profile accepts a track count of 0,
 /// which counts as 1 here rather than dividing by 0.
-fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
+pub(crate) fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
         reason = "plays far below 2^52; the weight needs no more"

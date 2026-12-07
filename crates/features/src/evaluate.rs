@@ -1,6 +1,6 @@
 //! The evaluation (recommendations.md, Lists and evaluation; ADR 0027): a tenth of the tagged
 //! albums hidden by a seed, the whole library's list scored in memory from the rest, and how
-//! near its top the hidden ones come back, all of them and those with plays (ADR 0043), by
+//! near its top the hidden ones come back, all of them and those with listens (ADR 0043), by
 //! the catalog score alone and with the community values weighed in (ADR 0032). A change to a weight is judged by these numbers first. It
 //! writes nothing: the stored list is `rescore`'s.
 //!
@@ -27,7 +27,7 @@ use crate::library::Library;
 use crate::list::ListError;
 use crate::profile::{self, Profile, ProfileError};
 use crate::score::{self, Scored};
-use crate::seed::Seeds;
+use crate::seed::{self, Seeds};
 
 /// The seed `evaluate` splits by unless asked for another.
 pub const SEED: u64 = 1;
@@ -70,7 +70,8 @@ pub struct Hidden {
     pub candidate: Candidate,
     /// How many profile albums are tagged with its releases.
     pub albums: usize,
-    /// Whether one of those albums has plays.
+    /// Whether one of those albums has listens: plays, or a loved track, which the seed
+    /// weight counts as plays.
     pub played: bool,
     /// Its rank in the list from 1, `None` when it isn't in it.
     pub rank: Option<usize>,
@@ -366,7 +367,8 @@ pub fn rank<S: BuildHasher>(
     community: Option<&Community>,
     weight: f64,
 ) -> Result<Ranked, EvaluateError> {
-    // Each hidden candidate's albums and whether one has plays.
+    // Each hidden candidate's albums and whether one has listens, as the seed weight counts
+    // them.
     let mut albums: HashMap<Candidate, (usize, bool)> =
         hidden.iter().map(|&c| (c, (0, false))).collect();
     let mut kept = Vec::new();
@@ -378,7 +380,7 @@ pub fn rank<S: BuildHasher>(
         match candidate.and_then(|candidate| albums.get_mut(&candidate)) {
             Some((count, played)) => {
                 *count += 1;
-                *played |= album.plays > 0;
+                *played |= seed::listens(album.plays, album.loved, album.track_count) > 0.0;
             }
             None => kept.push(album.clone()),
         }

@@ -57,13 +57,14 @@ listen to it 20 times that should be important".
 
 ### The evaluation counts the played
 
-- **`evaluate` also counts the hidden candidates with plays,** those with an album tagged
-  with one of their releases that has a play, in each top, on a line after each `found`
-  line, `found of the played` and `found of the played with them`
-  ([ADR 0027](0027-evaluation-split.md)). A list that follows plays is judged by the albums
-  that are played: an album never played says little about what the owner likes, and a
-  weight that follows plays should bring the played ones back first. The counts of all the hidden stay, to show what a weight costs
-  the rest.
+- **`evaluate` also counts the played hidden candidates,** those with an album tagged
+  with one of their releases that has listens, the quantity the weight reads
+  (`seed::listens`): a play, or a loved track, which counts as plays. They are counted in
+  each top on a line after each `found` line, `found of the played` and `found of the
+  played with them` ([ADR 0027](0027-evaluation-split.md)). A list that follows plays is
+  judged by the albums that are played: an album never played says little about what the
+  owner likes, and a weight that follows plays should bring the played ones back first.
+  The counts of all the hidden stay, to show what a weight costs the rest.
 - **The report is the command's alone.** No `/v1` reply and no page carries it, so the
   player's strict decoding isn't touched.
 
@@ -73,7 +74,9 @@ listen to it 20 times that should be important".
 installation, 2026-12-06, mbp2021, read-only. The split hides 387 of the tagged albums' 3,867
 candidates; 370 are counted, 147 of them played; the list has 825,574 candidates. Found is
 the catalog score's list, before the community values; the played columns count the hidden
-candidates with plays (above). Each cell is in the top 100 / in the top 500, median rank.
+candidates with plays. These runs counted an album as played by its plays alone; `played`
+now reads its listens, so a loved album never played counts too, and a rerun on a library
+with such albums can count more played than the table. Each cell is in the top 100 / in the top 500, median rank.
 
 | Weight | All found | All median | Played found | Played median | With values, played | Took |
 |---|---|---|---|---|---|---|
