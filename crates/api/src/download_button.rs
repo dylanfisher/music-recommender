@@ -154,8 +154,8 @@ pub(crate) fn press(
     )
 }
 
-/// Makes `candidate`'s job and queues it, unless `hold` holds, or says why not in words for
-/// its row.
+/// Makes `candidate`'s job and queues it, unless its release has a job under way or `hold`
+/// holds, or says why not in words for its row.
 fn queued(
     config: &Config,
     clock: &dyn Clock,
@@ -164,6 +164,15 @@ fn queued(
     hold: &mut Hold,
 ) -> Result<(), String> {
     let release = snapshot::release(config, candidate).map_err(|problem| problem.to_string())?;
+    // A job under way for the release, from a second press or a page loaded before it, is
+    // shown as its badge, and Discogs isn't asked.
+    let id = i64::try_from(release).map_err(|error| error.to_string())?;
+    if Downloads::active(&config.data_dir, &[id])
+        .map_err(|error| error.to_string())?
+        .contains_key(&id)
+    {
+        return Ok(());
+    }
     let job = snapshot::job(config, &presses.client, clock, release, hold)
         .map_err(|problem| problem.to_string())?;
     let mut store = Downloads::open(&config.data_dir).map_err(|error| error.to_string())?;

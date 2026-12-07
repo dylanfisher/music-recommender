@@ -910,6 +910,11 @@ fn a_press_queues_the_album_s_release_and_its_row_shows_the_job_in_place_of_the_
         row(&band, "master/100").contains(">Queued</span>"),
         "{band}"
     );
+    // Pressed again, from a page loaded before, it asks Discogs nothing and leaves no note.
+    assert_eq!(press(addr, RECOMMENDED, "master/100").status, 303);
+    assert!(discogs.received().is_empty());
+    let band = page(addr, RECOMMENDED);
+    assert!(!row(&band, "master/100").contains("note"), "{band}");
     // The jobs are the player's shape: the same fields as one it creates, and the source
     // the contract names.
     let snapshot = json!({"release_id": 4242, "artist": "A", "title": "T", "year": null,
@@ -973,7 +978,7 @@ fn a_press_that_makes_no_job_shows_its_reason_on_the_row_after_the_303() {
     assert_eq!(jobs(addr), Vec::<serde_json::Value>::new());
     assert_eq!(discogs.received().len(), 2);
     // A job the player made for Cora Seed's 2002: its row shows the job, and a press that
-    // comes anyway, from a page loaded before it, shows why it made none.
+    // comes anyway, from a page loaded before it, asks Discogs nothing and leaves no note.
     let job = NewJob {
         release: Release {
             release_id: 2002,
@@ -997,15 +1002,11 @@ fn a_press_that_makes_no_job_shows_its_reason_on_the_row_after_the_303() {
         .unwrap()
         .id;
     assert_eq!(press(addr, MISSING, "release/2002").status, 303);
+    assert!(discogs.received().is_empty());
     let body = page(addr, MISSING);
     let cora = row(&body, "release/2002");
     assert!(cora.contains(">Queued</span>"), "{cora}");
-    assert!(
-        cora.contains(&format!(
-            "<span class=\"note\">job {id} for this release isn&#39;t done</span>"
-        )),
-        "{cora}"
-    );
+    assert!(!cora.contains("note"), "job {id}: {cora}");
     // A note shows for an hour; then the row is as it was.
     clock.sleep(Duration::from_hours(1));
     let body = page(addr, PATH);
