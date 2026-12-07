@@ -128,10 +128,11 @@ pub(crate) fn alert(title: &str, text: &str) -> String {
 }
 
 /// A link to Discogs's page for `id` of `kind` (`release`, `master`, `artist`), showing
-/// `text`, escaped.
+/// `text`, escaped. It opens in a new tab, so the page it leaves stays open; `noopener`
+/// keeps Discogs's page from reaching back to this one through `window.opener`.
 pub(crate) fn discogs_link(kind: &str, id: u64, text: &str) -> String {
     format!(
-        "<a href=\"https://www.discogs.com/{kind}/{id}\">{}</a>",
+        "<a href=\"https://www.discogs.com/{kind}/{id}\" target=\"_blank\" rel=\"noopener\">{}</a>",
         escape(text)
     )
 }

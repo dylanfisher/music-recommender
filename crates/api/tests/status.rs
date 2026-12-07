@@ -12,7 +12,7 @@ mod support;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use client::{basic, bearer, fetch, get_with, post, post_with, send};
+use client::{NEW_TAB, basic, bearer, fetch, get_with, post, post_with, send};
 use clock::{FakeClock, START};
 use config::Config;
 use features::status::{self, Community, Counted, Request, Tier, Values};
@@ -464,12 +464,15 @@ fn shows_each_tier_what_is_next_and_what_was_fetched_last() {
     }
     let next = |id: u64| {
         page.find(&format!(
-            "<li><span><a href=\"https://www.discogs.com/release/{id}\">"
+            "<li><span><a href=\"https://www.discogs.com/release/{id}\" {NEW_TAB}>"
         ))
         .unwrap_or_else(|| panic!("release {id} isn't next\n{page}"))
     };
     assert!(next(2) < next(20) && next(20) < next(30), "{page}");
-    let fetched = "<a href=\"https://www.discogs.com/release/1\">release 1</a>: &lt;Band&gt; \
-                   – Album</span><span class=\"meta\">rated 3.50 by 4, 10 own it, library, ";
-    assert!(page.contains(fetched), "{page}");
+    // A link to Discogs leaves the service, so it opens in a new tab.
+    let fetched = format!(
+        "<a href=\"https://www.discogs.com/release/1\" {NEW_TAB}>release 1</a>: &lt;Band&gt; \
+         – Album</span><span class=\"meta\">rated 3.50 by 4, 10 own it, library, "
+    );
+    assert!(page.contains(&fetched), "{page}");
 }

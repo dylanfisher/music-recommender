@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use client::{bearer, fetch, get_with, post, post_with, send};
+use client::{NEW_TAB, bearer, fetch, get_with, post, post_with, send};
 use clock::FakeClock;
 use config::Config;
 use features::clock::Clock as _;
@@ -262,12 +262,13 @@ fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
     let expected = listed(addr, false, 100);
     assert_ne!(expected.len(), 0);
     assert_eq!(links(list), expected, "{list}");
-    // A master links to its master page, a release without one to its release page.
+    // A master links to its master page, a release without one to its release page, each
+    // in a new tab.
     for html in [
-        "<a href=\"https://www.discogs.com/master/100\">First Album</a>",
-        "<a href=\"https://www.discogs.com/release/2003\">Produced Album</a>",
+        format!("<a href=\"https://www.discogs.com/master/100\" {NEW_TAB}>First Album</a>"),
+        format!("<a href=\"https://www.discogs.com/release/2003\" {NEW_TAB}>Produced Album</a>"),
     ] {
-        assert!(list.contains(html), "{html}\n{list}");
+        assert!(list.contains(&html), "{html}\n{list}");
     }
     // Gus Other's 2003: its rank, artists, year, label, styles, values and reasons.
     let gus = list
@@ -359,7 +360,7 @@ fn escapes_text_from_the_catalog() {
                    &amp; more";
     assert!(
         body.contains(&format!(
-            "<a href=\"https://www.discogs.com/release/2003\">{escaped}</a>"
+            "<a href=\"https://www.discogs.com/release/2003\" {NEW_TAB}>{escaped}</a>"
         )),
         "{body}"
     );

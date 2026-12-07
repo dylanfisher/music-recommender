@@ -22,6 +22,9 @@ use serde_json::Value;
 
 use crate::support;
 
+/// The attributes of a link that leaves the service: it opens in a new tab.
+pub(crate) const NEW_TAB: &str = "target=\"_blank\" rel=\"noopener\"";
+
 /// Serves the API for `config` with `limits` on a free port, and returns its address.
 pub(crate) fn serve(config: config::Config, limits: Limits) -> SocketAddr {
     serve_at(config, limits, Arc::new(SystemClock))
