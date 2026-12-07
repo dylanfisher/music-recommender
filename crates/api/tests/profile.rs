@@ -3,6 +3,8 @@
 
 #[path = "support/client.rs"]
 mod client;
+#[path = "../../features/tests/support/clock.rs"]
+mod clock;
 #[path = "../../config/tests/support/setup.rs"]
 mod support;
 
@@ -12,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use client::{Reply, post, post_with, send};
+use clock::{FakeClock, START};
 use features::clock::SystemClock;
+use features::lately;
 use features::profile;
 use features::rescore::Requests;
 use features::status::{Community, Request};
@@ -201,4 +205,28 @@ fn a_profile_whose_queueing_fails_is_not_kept_and_asks_for_no_rebuild() {
     assert_eq!(reply.status, 500, "{reply:?}");
     assert!(profile::kept(&data_dir).unwrap().is_none());
     assert!(!rescore.pending());
+}
+
+#[test]
+fn a_profile_kept_adds_its_plays_since_the_one_before_on_the_server_s_day() {
+    let dir = support::fresh_dir("profile", "history");
+    let (path, data_dir) = support::write_config(&dir);
+    let addr = client::serve_at(
+        config::load(&path).unwrap(),
+        api::LIMITS,
+        Arc::new(FakeClock::new()),
+    );
+    let first = fixture();
+    assert_eq!(profile(addr, &first).status, 200);
+    let played = first.replace("\"plays\": 31,", "\"plays\": 40,");
+    assert_eq!(profile(addr, &played).status, 200);
+    // The fixture's albums were last played months before the server's day, so only the
+    // rise counts: 9 plays of 2 tracks today.
+    let kept = profile::kept(&data_dir).unwrap().unwrap();
+    let played: Vec<(&str, f64)> = lately::read(&data_dir, &kept, START)
+        .unwrap()
+        .iter()
+        .map(|played| (played.album.key.as_str(), played.listens))
+        .collect();
+    assert_eq!(played, [("a812", 4.5)]);
 }

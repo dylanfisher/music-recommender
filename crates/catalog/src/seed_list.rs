@@ -7,6 +7,10 @@
 //! computation runs at a time, under `seed-lists.lock`, and the sweep after it deletes every
 //! list whose inputs aren't the current ones and the least recently asked past a cap. When
 //! a list was last asked for is its file's modification time, which [`asked`] sets.
+//!
+//! The lately list (ADR 0045), scored from the albums played in the last days, is kept the
+//! same way in `lately.sqlite` in the data directory, outside the folder, since the sweep
+//! goes by the library's inputs and the lately list has its own.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -32,6 +36,12 @@ const LOCK_FILE: &str = "seed-lists.lock";
 
 /// The database's name in its errors.
 const NAME: &str = "seed lists";
+
+/// The lately list's file, in the data directory.
+const LATELY: &str = "lately.sqlite";
+
+/// The lately list being written, renamed to `LATELY` when complete.
+const LATELY_NEXT: &str = "lately.next.sqlite";
 
 /// Whose list it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +161,23 @@ pub fn open_named(data_dir: &Path, name: &str) -> Kept {
     classify(&data_dir.join(DIR), name)
 }
 
-/// The file `name` in the lists' folder `dir`, opened to read.
+/// The lately list, opened to read.
+#[must_use]
+pub fn open_lately(data_dir: &Path) -> Kept {
+    classify(data_dir, LATELY)
+}
+
+/// A lately list to write, which [`Writer::finish`] renames in over the one kept. The caller
+/// holds the scores' lock, under which it is computed.
+///
+/// # Errors
+///
+/// When an old `.next` file can't be deleted or the new one can't be created.
+pub fn lately_writer(data_dir: &Path) -> Result<Writer, DatabaseError> {
+    Writer::create_at(data_dir.join(LATELY_NEXT), data_dir.join(LATELY))
+}
+
+/// The file `name` in the folder `dir`, opened to read.
 fn classify(dir: &Path, name: &str) -> Kept {
     match Scores::open_at(dir, name) {
         Ok(Reading::Open(scores)) => match scores.computed() {

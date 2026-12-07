@@ -16,6 +16,7 @@ pub mod evaluate;
 pub mod feedback;
 pub mod fetch;
 pub mod import;
+pub mod lately;
 pub mod library;
 pub mod list;
 pub mod master;

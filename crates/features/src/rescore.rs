@@ -3,7 +3,7 @@
 //! a profile is kept, and at `serve`'s start to catch up on one missed. The list records
 //! what it was computed from, the catalog's set and swap time, what the score reads from
 //! the profile and the version of the scoring code, and a rebuild that finds all unchanged
-//! writes nothing.
+//! writes nothing. The lately list is scored after it, under the same lock (ADR 0045).
 //!
 //! One rebuild runs at a time in the data directory, whichever process asks: each waits for
 //! `scores.lock`. In `serve` the rebuilds run on one thread of their own, minutes of work
@@ -33,6 +33,7 @@ use crate::clock::{Clock, unix_seconds};
 use crate::community_factor;
 use crate::connection::Connections;
 use crate::fetch::RETRY_AFTER_FAILURE;
+use crate::lately;
 use crate::library::Library;
 use crate::profile::{self, Album as LibraryAlbum, Profile, ProfileError};
 use crate::score::{self, Connection, Named, Reason, Scored};
@@ -169,12 +170,14 @@ impl From<DatabaseError> for RescoreError {
 }
 
 /// Rebuilds the list in `config`'s data directory if the catalog or what the score reads
-/// from the kept profile changed since it was computed, or there is none. Waits for a
-/// rebuild another process is running, saying so on `log`, and then compares.
+/// from the kept profile changed since it was computed, or there is none; then the lately
+/// list, if what it is scored from changed ([`lately`]). Waits for a rebuild another process
+/// is running, saying so on `log`, and then compares.
 ///
 /// # Errors
 ///
-/// When the lock, the catalog, the kept profile or the scores database fails. When only the
+/// When the lock, the catalog, the kept profile, the scores database, the history or the
+/// lately list fails. When only the
 /// sync of the data directory after the new list's rename fails, the list is built and in
 /// use, and the error says so ([`RescoreError::is_built`]).
 pub fn run(
@@ -197,26 +200,37 @@ pub fn run(
     let inputs = inputs(&catalog, &profile, config.community_weight)?;
     // A list that can't be read is no usable list: rebuilding replaces it, where failing
     // here would fail every rebuild after it for good.
-    match stored_computed(data_dir) {
-        Ok(Some(computed)) if computed.inputs == inputs => return Ok(Summary::Current(computed)),
-        Ok(_) => {}
-        Err(error) => log(&format!(
-            "scores: the list in use can't be read ({error}); computing a new one over it"
-        )),
-    }
-    let seeds = Seeds::read(&profile, &catalog)?;
-    // The whole library's missing albums are by the library's artists.
-    let computed = compute(
-        &catalog,
-        &profile,
-        seeds,
-        None,
-        &inputs,
-        clock,
-        data_dir,
-        || Writer::create(data_dir),
-    )?;
-    Ok(Summary::Built(computed))
+    let current = match stored_computed(data_dir) {
+        Ok(Some(computed)) if computed.inputs == inputs => Some(computed),
+        Ok(_) => None,
+        Err(error) => {
+            log(&format!(
+                "scores: the list in use can't be read ({error}); computing a new one over it"
+            ));
+            None
+        }
+    };
+    let summary = if let Some(computed) = current {
+        Summary::Current(computed)
+    } else {
+        let seeds = Seeds::read(&profile, &catalog)?;
+        // The whole library's missing albums are by the library's artists.
+        let computed = compute(
+            &catalog,
+            &profile,
+            seeds,
+            None,
+            &inputs,
+            clock,
+            data_dir,
+            || Writer::create(data_dir),
+        )?;
+        Summary::Built(computed)
+    };
+    // The lately list's seeds change with each profile and each day, so it is checked even
+    // when the library's list is current.
+    lately::rescore(&catalog, &profile, &inputs, clock, data_dir, log)?;
+    Ok(summary)
 }
 
 /// The pass over the catalog that scores the candidates for `seeds` and writes them to the
