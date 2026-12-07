@@ -27,7 +27,7 @@ use crate::download::{NewJob, Policy, Release, Source, Track};
 use crate::sync::REQUESTS_SPAN;
 
 /// The policy a job queued from the recommendations takes: the owner's library is FLAC.
-pub const POLICY: Policy = Policy::Flac;
+const POLICY: Policy = Policy::Flac;
 
 /// The most tracks a tracklist sends, as `create` takes it and the player caps it
 /// (`ReleaseSnapshot.trackCap`).
@@ -127,7 +127,10 @@ impl From<DatabaseError> for Problem {
 /// # Errors
 ///
 /// When the catalog read fails.
-pub fn release_of(catalog: &Catalog, candidate: Candidate) -> Result<Option<u64>, CatalogError> {
+pub(crate) fn release_of(
+    catalog: &Catalog,
+    candidate: Candidate,
+) -> Result<Option<u64>, CatalogError> {
     match candidate {
         Candidate::Release(id) => Ok(Some(id)),
         Candidate::Master(id) => catalog.main_release(id),

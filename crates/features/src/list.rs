@@ -33,6 +33,7 @@ use crate::profile::{self, Album as LibraryAlbum, Profile, ProfileError};
 use crate::reason;
 use crate::rescore::{self, Listed, RescoreError};
 use crate::seed::Seeds;
+use crate::snapshot;
 use crate::sort::{self, POOL, Sort};
 
 /// How many albums of one artist, and of one label, a list shows; a list filtered by label
@@ -460,6 +461,16 @@ impl List {
             .into_iter()
             .map(|album| Ok(details.of(album.scored.candidate, album.representative)?))
             .collect()
+    }
+
+    /// The release a download of `album` fetches ([`snapshot::release_of`]), from the
+    /// catalog the list was opened with: `None` for a master it has no row for.
+    ///
+    /// # Errors
+    ///
+    /// When the catalog read fails.
+    pub fn download_release(&self, album: &Listed) -> Result<Option<u64>, ListError> {
+        Ok(snapshot::release_of(&self.catalog, album.scored.candidate)?)
     }
 
     /// What the list was computed from and what came of it.
