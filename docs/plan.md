@@ -971,6 +971,26 @@ ADR 0045.
       under 30 s on the generated 1M releases with 200 albums played.
 - [ ] **Checkpoint (owner):** after a week of listening, judge the lately list.
 
+### 18. The recommendations page's sub-pages
+
+The owner (2026-12-06): "recommendations need a sub navigation so that recomenddations is an
+overview, and today, recomended, missing, etc. are sub-tabs/pages otherwise its too long. make
+all links open in a new tab." Decisions go in ADR 0046, which amends 0044. Built beside
+phase 17; 17.3 lands on top of it.
+
+- [ ] **18.1 Sub-pages.** `GET /status/recommendations` becomes an overview: each section's
+      first 5 albums and a link to the section's page. Each section has a page of its own,
+      `/status/recommendations/today`, `/recommended` and `/missing`, holding what the section
+      holds now. A second row of tabs under the pages' tabs names the overview and the
+      sections and marks the one open. The sections are listed once, so phase 17's lately
+      list is one more entry. Tests over `TcpStream`; an unknown sub-page answers 404.
+- [ ] **18.2 Links in a new tab.** Every link that leaves the service, the Discogs links of
+      all the pages, opens in a new tab (`target="_blank" rel="noopener"`), from the one
+      function that writes them. The pages' own tabs stay in the tab.
+- [ ] **18.3 Docs.** ADR 0046, api.md's Status page section, recommendations.md.
+- [ ] **Budgets:** each page under 200 ms on the generated 1M releases, under 300 KB.
+- [ ] **Checkpoint (owner):** open the overview and each sub-page from each Mac.
+
 ## Waiting on the owner
 
 - **Phase 16 checkpoint:** open `/status/recommendations` from each Mac, macOS 12's Safari
