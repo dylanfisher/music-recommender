@@ -166,17 +166,8 @@ fn create(body: &Map<String, Value>, store: &mut Downloads, now: i64) -> Result<
         source,
         upgrade,
     };
-    Ok(answered(queue(&job, store, now)?))
-}
-
-/// Queues `job` in `store`: the one way a job is made, for `create` and the recommendations
-/// pages' Download button. A refusal is the store's; an upgrade with a lossy policy is a 400.
-pub(crate) fn queue(
-    job: &NewJob,
-    store: &mut Downloads,
-    now: i64,
-) -> Result<Result<Job, Refused>, Refusal> {
-    unlossy(store.create(job, now).map_err(internal)?)
+    let created = store.create(&job, now).map_err(internal)?;
+    Ok(answered(unlossy(created)?))
 }
 
 /// `retry`: back to the state the failed stage resumes from.

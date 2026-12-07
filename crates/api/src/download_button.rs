@@ -23,7 +23,7 @@ use crate::downloads;
 use crate::form;
 use crate::page::{self, Badge, Tab, escape};
 use crate::recommendations_page::View;
-use crate::reply::{LOCATION, Refusal, Reply};
+use crate::reply::{LOCATION, Reply};
 use crate::request::{NOT_SAME_ORIGIN, Request};
 
 /// The form's one field: the album pressed, `<kind>/<id>` as the Discogs links name it.
@@ -175,12 +175,13 @@ fn queued(
     }
     let job = snapshot::job(config, &presses.client, clock, release, hold)
         .map_err(|problem| problem.to_string())?;
+    // The store's `create`, as `POST /v1/downloads/create` makes a job: the job has no
+    // upgrade, so the route's one check of its own, a lossy upgrade, can't refuse it.
     let mut store = Downloads::open(&config.data_dir).map_err(|error| error.to_string())?;
-    match downloads::queue(&job, &mut store, unix_seconds(clock.now())) {
+    match store.create(&job, unix_seconds(clock.now())) {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(refused)) => Err(refused.to_string()),
-        Err(Refusal::Internal(why) | Refusal::BadRequest(why)) => Err(why),
-        Err(refusal) => Err(format!("{refusal:?}")),
+        Err(error) => Err(format!("the downloads database failed: {error}")),
     }
 }
 
