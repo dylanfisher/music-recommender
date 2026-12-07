@@ -389,7 +389,8 @@ fn cards(
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
-    let downloads = Rows::read(
+    // The downloads failing to read leave the albums without buttons, and one line says why.
+    let (downloads, unread) = match Rows::read(
         config,
         clock,
         presses,
@@ -398,8 +399,11 @@ fn cards(
         sections
             .iter()
             .flat_map(|(section, albums)| albums.iter().take(view.shows(*section))),
-    )?;
-    Ok(sections
+    ) {
+        Ok(rows) => (rows, String::new()),
+        Err(error) => (None, page::alert("The downloads couldn't be read", &error)),
+    };
+    let cards: String = sections
         .iter()
         .map(|(section, read)| {
             let section = *section;
@@ -430,7 +434,8 @@ fn cards(
                 downloads.as_ref(),
             )
         })
-        .collect())
+        .collect();
+    Ok(unread + &cards)
 }
 
 /// The card for a list that isn't there to show, in the words `POST /v1/recommendations`

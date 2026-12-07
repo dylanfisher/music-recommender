@@ -1115,6 +1115,27 @@ fn a_long_reason_is_cut_short_on_its_row() {
 }
 
 #[test]
+fn downloads_that_can_t_be_read_leave_the_pages_without_buttons_and_say_so() {
+    let discogs = discogs(false);
+    let (addr, _, config) = downloads_server("unread", &discogs);
+    // A folder where the downloads database would be.
+    fs::create_dir(config.data_dir.join("downloads.sqlite")).unwrap();
+    for (path, _) in PAGES {
+        let reply = fetch(addr, &get_with(path, &[]));
+        assert_eq!(reply.status, 200, "{path}: {reply:?}");
+        let body = reply.body;
+        assert_eq!(
+            body.matches("The downloads couldn&#39;t be read").count(),
+            1,
+            "{path}\n{body}"
+        );
+        assert!(!body.contains(">Download</button>"), "{path}\n{body}");
+    }
+    let body = page(addr, RECOMMENDED);
+    assert!(row(&body, "master/100").contains("Band"), "{body}");
+}
+
+#[test]
 fn the_button_s_form_is_refused_from_elsewhere_with_another_field_and_with_the_downloads_off() {
     let discogs = discogs(false);
     let (addr, _, _) = downloads_server("refused", &discogs);
