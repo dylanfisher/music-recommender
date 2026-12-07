@@ -66,19 +66,15 @@ impl Presses {
     }
 
     /// Leaves `text` on `album`'s row at `now`, in place of an older note, dropping the
-    /// notes past `NOTE_KEPT` and the oldest past `MAX_NOTES`.
+    /// oldest past `MAX_NOTES`. A note past `NOTE_KEPT` isn't shown; the cap alone bounds
+    /// what is kept.
     fn note(&self, album: Album, now: SystemTime, text: String) {
         let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         notes.insert(album, (now, text));
-        notes.retain(|_, (at, _)| shown(*at, now));
-        while notes.len() > MAX_NOTES {
-            let oldest = notes
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(&key, _)| key);
-            if let Some(oldest) = oldest {
-                notes.remove(&oldest);
-            }
+        if notes.len() > MAX_NOTES
+            && let Some(oldest) = notes.iter().min_by_key(|(_, (at, _))| *at).map(|(&k, _)| k)
+        {
+            notes.remove(&oldest);
         }
     }
 
