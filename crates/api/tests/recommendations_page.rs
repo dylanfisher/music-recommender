@@ -491,6 +491,16 @@ fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
     }
     assert!(listed(addr, false, 100).len() > HEAD);
     assert!(drawn(&config, &clock).len() <= HEAD);
+    // Each card says what it shows, the head of its section; its page says the rest.
+    for (id, words, not) in [
+        ("today", "its 5 highest places", "Up to 12 albums"),
+        ("recommended", "its first 5 albums", "The first 100 albums"),
+        ("missing", "the first 5", "The first 25 albums"),
+    ] {
+        let card = card(&body, id);
+        assert!(card.contains(words), "{words}\n{card}");
+        assert!(!card.contains(not), "{not}\n{card}");
+    }
 }
 
 #[test]

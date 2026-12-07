@@ -85,6 +85,21 @@ impl Section {
         }
     }
 
+    /// What its card on the overview says it shows, its head, for the day `date`. The whole
+    /// description is its page's.
+    fn head_description(self, date: &str) -> String {
+        match self {
+            Self::Today => format!("The albums drawn for {date} (UTC): its {HEAD} highest places."),
+            Self::Recommended => {
+                format!("The library's list, best first: its first {HEAD} albums.")
+            }
+            Self::Missing => format!(
+                "The list's albums by artists the library has, which it doesn't have: the \
+                 first {HEAD}."
+            ),
+        }
+    }
+
     /// Its first `limit` albums of `list`, the day's draw for the time `now`. Each section
     /// reads only what it shows, but Today, which draws from the whole pool.
     fn albums(self, list: &List, now: SystemTime, limit: usize) -> Result<Vec<Listed>, String> {
@@ -234,7 +249,11 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
             albums(
                 section.segment(),
                 section.title(),
-                &section.description(&date),
+                &if view == View::Overview {
+                    section.head_description(&date)
+                } else {
+                    section.description(&date)
+                },
                 &see_all,
                 shown,
                 &stored,
