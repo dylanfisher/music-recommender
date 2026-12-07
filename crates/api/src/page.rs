@@ -73,7 +73,7 @@ pub(crate) fn document_of(tab: Tab, page: Option<&str>, body: &str) -> String {
          {refresh}\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <title>{}{} · {NAME}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<main>\n\
-         <header>\n<h1>{NAME}</h1>\n<nav class=\"tabs\">{tabs}</nav>\n</header>\n\
+         <header>\n<h1>{NAME}</h1>\n<nav class=\"tabs\" aria-label=\"Pages\">{tabs}</nav>\n</header>\n\
          {body}{footer}</main>\n</body>\n</html>\n",
         page.map_or_else(String::new, |page| format!("{page} · ")),
         tab.name()

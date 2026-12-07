@@ -191,7 +191,7 @@ pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
         ),
     };
     let tabs = page::sub_tabs(
-        Tab::Recommendations.name(),
+        &format!("{} sections", Tab::Recommendations.name()),
         View::all().map(|other| (other.path(), other.name(), other == view)),
     );
     Reply::html(

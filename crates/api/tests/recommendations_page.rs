@@ -529,8 +529,14 @@ fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
             .collect();
         assert_eq!(sub_tabs(&body), expected, "{open}");
         // Below the pages' tabs, above the cards.
-        let nav = body.find("<nav class=\"subtabs\"").unwrap();
-        assert!(body.find("<nav class=\"tabs\">").unwrap() < nav, "{body}");
+        // Each row named apart for a screen reader.
+        let nav = body
+            .find("<nav class=\"subtabs\" aria-label=\"Recommendations sections\">")
+            .unwrap_or_else(|| panic!("{body}"));
+        let tabs = body
+            .find("<nav class=\"tabs\" aria-label=\"Pages\">")
+            .unwrap_or_else(|| panic!("{body}"));
+        assert!(tabs < nav, "{body}");
         assert!(nav < body.find("<section").unwrap(), "{body}");
         // Nothing to fill in and nothing that changes, so no page reloads itself.
         assert!(!body.contains("http-equiv"), "{body}");
