@@ -264,8 +264,9 @@ impl Reason {
     }
 }
 
-fn plural(n: i64) -> &'static str {
-    if n == 1 { "" } else { "s" }
+/// The ending of a word counted `n` times: "" for one, "s" for any other count.
+pub(crate) fn plural(n: impl Into<i128>) -> &'static str {
+    if n.into() == 1 { "" } else { "s" }
 }
 
 fn capitalized(words: &str) -> String {

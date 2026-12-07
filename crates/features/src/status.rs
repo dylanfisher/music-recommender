@@ -24,6 +24,7 @@ use sources::discogs::set::{self, Dump};
 use crate::backup::{self, BackupError, Sets};
 use crate::clock::{Clock, unix_seconds};
 use crate::import::ImportError;
+use crate::rediscover::plural;
 use crate::rescore::RescoreError;
 use crate::sync::{REQUESTS_SPAN, SyncError};
 
@@ -578,7 +579,6 @@ impl ScoresStatus {
     /// The history of plays, in words: `12 days, 48 albums`.
     #[must_use]
     pub fn history_words(&self) -> String {
-        let plural = |n: u64| if n == 1 { "" } else { "s" };
         match &self.history {
             Err(error) => format!("can't be read: {error}"),
             Ok(Reading::Missing) => "none yet".to_string(),
