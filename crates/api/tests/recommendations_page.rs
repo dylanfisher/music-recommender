@@ -362,8 +362,9 @@ fn drawn(config: &Config, clock: &FakeClock) -> Vec<(String, u64)> {
 
 /// The kinds and ids of the lately list's first 25 albums, as its page shows them.
 fn lately(config: &Config) -> Vec<(String, u64)> {
-    let (list, played) = List::lately(config).unwrap().unwrap();
-    assert_ne!(played, 0);
+    let library = List::open(config, &FakeClock::new(), &Of::Library, &mut |_| {}).unwrap();
+    let list = library.lately().unwrap().unwrap();
+    assert_ne!(list.computed().played, Some(0));
     list.albums(&Filter::default(), false, Sort::Score, 0, 25)
         .unwrap()
         .items
@@ -437,6 +438,43 @@ fn a_lately_list_not_scored_yet_is_said_on_its_card() {
     }
     // The other sections are as before.
     assert!(card(&page(addr, PATH), "recommended").contains("<ol"));
+}
+
+#[test]
+fn a_damaged_lately_list_reads_as_not_scored_and_one_that_fails_stays_on_its_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let (addr, _, config) = server("lately-damaged", &Setup::Scored, None);
+    let file = config.data_dir.join("lately.sqlite");
+    let kept = fs::read(&file).unwrap();
+    fs::write(
+        &file,
+        b"this is not a SQLite database, and is longer than a header",
+    )
+    .unwrap();
+    let body = page(addr, PATH);
+    assert!(card(&body, "lately").contains("Not scored yet"), "{body}");
+    // A file that can't be opened for reading fails without being damaged: the error is on
+    // the lately card, and the overview's other cards show.
+    fs::write(&file, kept).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let overview = page(addr, PATH);
+    let own = page(addr, LATELY);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    for (path, body) in [(PATH, &overview), (LATELY, &own)] {
+        let lately = card(body, "lately");
+        assert!(
+            lately.contains("The lately list couldn&#39;t be read: "),
+            "{path}\n{lately}"
+        );
+        assert!(lately.contains("lately.sqlite"), "{path}\n{lately}");
+        assert!(!lately.contains("<ol"), "{path}\n{lately}");
+    }
+    assert_eq!(
+        cards(&overview),
+        ["lately", "today", "recommended", "missing"],
+        "{overview}"
+    );
+    assert!(card(&overview, "recommended").contains("<ol"), "{overview}");
 }
 
 #[test]
@@ -735,7 +773,11 @@ fn budget_of_the_page_on_1m_generated_releases() {
     )
     .unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
-    assert_eq!(List::lately(&config).unwrap().unwrap().1, 200);
+    let library = List::open(&config, &FakeClock::new(), &Of::Library, &mut |_| {}).unwrap();
+    assert_eq!(
+        library.lately().unwrap().unwrap().computed().played,
+        Some(200)
+    );
     let addr = client::serve_slots(
         config,
         api::LIMITS,

@@ -29,7 +29,6 @@ use crate::clock::Clock;
 use crate::community::{self, ReadError};
 use crate::detail::{self, Detail, Details};
 use crate::feedback::{self, FeedbackError};
-use crate::lately;
 use crate::profile::{self, Album as LibraryAlbum, Profile, ProfileError};
 use crate::reason;
 use crate::rescore::{self, Listed, RescoreError};
@@ -342,9 +341,10 @@ pub struct List {
     scores: Scores,
     computed: Computed,
     /// The catalog and the library's tagged releases the list was opened with, which the
-    /// albums' details read.
+    /// albums' details read; the lately list opened from it shares the library's, read from
+    /// one profile.
     catalog: Catalog,
-    library: HashSet<u64>,
+    library: Arc<HashSet<u64>>,
 }
 
 impl List {
@@ -411,42 +411,39 @@ impl List {
             scores,
             computed,
             catalog,
-            library: detail::library(&profile),
+            library: Arc::new(detail::library(&profile)),
         })
     }
 
-    /// The lately list kept on disk (ADR 0045), with how many albums were played in the last
-    /// 30 days to when it was scored; `None` when none has been scored, or one of another
-    /// shape is kept, which the next rebuild replaces.
+    /// The lately list kept on disk (ADR 0045), whose albums' details read the library's
+    /// releases of the profile this list was opened with, and the catalog; `None` when none has been scored, or one of
+    /// another shape or damaged is kept, which the next rebuild replaces, as for a seed list.
     ///
     /// # Errors
     ///
-    /// When there is no catalog or kept profile, the list is damaged or can't be opened, or
-    /// the history can't be read.
-    pub fn lately(config: &Config) -> Result<Option<(Self, usize)>, ListError> {
-        let data_dir = &config.data_dir;
-        let (scores, computed) = match seed_list::open_lately(data_dir) {
+    /// When the list can't be opened for another reason, or the catalog can't be.
+    pub fn lately(&self) -> Result<Option<Self>, ListError> {
+        let (scores, computed) = match seed_list::open_lately(&self.data_dir) {
             Kept::Usable(scores, computed) => (scores, computed),
-            Kept::Unusable(Unusable::Missing | Unusable::OtherShape) => return Ok(None),
-            Kept::Unusable(Unusable::Damaged(error)) | Kept::Failed(error) => {
-                return Err(error.into());
+            Kept::Unusable(Unusable::Missing | Unusable::OtherShape | Unusable::Damaged(_)) => {
+                return Ok(None);
             }
+            Kept::Failed(error) => return Err(error.into()),
         };
-        let (catalog, profile) = load(data_dir)?;
-        let played = lately::read(data_dir, &profile, computed.finished_at)?.len();
         let heading = format!(
             "the albums played lately: the list computed from {} seeds, {} candidates",
             computed.seeds, computed.candidates
         );
-        let list = Self {
-            data_dir: data_dir.clone(),
+        Ok(Some(Self {
+            data_dir: self.data_dir.clone(),
             heading,
             scores,
             computed,
-            catalog,
-            library: detail::library(&profile),
-        };
-        Ok(Some((list, played)))
+            // A list is `Send`, so it can't share the library's connection; opening one
+            // reads only the file's shape.
+            catalog: catalog(&self.data_dir)?,
+            library: Arc::clone(&self.library),
+        }))
     }
 
     /// The details of `albums`, in their order, read now.
@@ -593,13 +590,18 @@ impl List {
 
 /// The catalog and the kept profile, as they are now.
 pub(crate) fn load(data_dir: &Path) -> Result<(Catalog, Profile), ListError> {
-    let catalog = match Catalog::open_read_only(data_dir)? {
-        Reading::Missing => return Err(ListError::NoCatalog),
-        Reading::OtherShape => return Err(ListError::OtherCatalog),
-        Reading::Open(catalog) => catalog,
-    };
+    let catalog = catalog(data_dir)?;
     let profile = profile::kept(data_dir)?.ok_or(ListError::NoProfile)?;
     Ok((catalog, profile))
+}
+
+/// The catalog in `data_dir`, opened to read.
+fn catalog(data_dir: &Path) -> Result<Catalog, ListError> {
+    match Catalog::open_read_only(data_dir)? {
+        Reading::Missing => Err(ListError::NoCatalog),
+        Reading::OtherShape => Err(ListError::OtherCatalog),
+        Reading::Open(catalog) => Ok(catalog),
+    }
 }
 
 /// The seed a seed list is of, by what `Of` asks for.
