@@ -330,6 +330,25 @@ fn today_shows_the_albums_drawn_for_the_utc_date_above_the_list() {
 }
 
 #[test]
+fn shows_the_missing_albums_of_the_library_s_artists_below_the_list() {
+    let (addr, _, _) = server("missing", &Setup::Scored, None);
+    let body = page(addr);
+    let missing = card(&body, "missing");
+    assert!(
+        body.find("id=\"list\"").unwrap() < body.find("id=\"missing\"").unwrap(),
+        "{body}"
+    );
+    // Cora Seed's other albums, in the route's order with `missing`.
+    let expected = listed(addr, true, 25);
+    assert_eq!(
+        expected,
+        [("release".to_string(), 2002), ("release".to_string(), 2011)]
+    );
+    assert_eq!(links(missing), expected, "{missing}");
+    assert!(missing.contains("Cora Seed"), "{missing}");
+}
+
+#[test]
 fn escapes_text_from_the_catalog() {
     let (addr, _, _) = server("escaped", &Setup::Scored, Some(HOSTILE));
     let body = page(addr);

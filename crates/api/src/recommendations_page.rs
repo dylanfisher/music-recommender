@@ -21,8 +21,12 @@ use crate::reply::Reply;
 /// The page's path.
 pub(crate) const PATH: &str = "/status/recommendations";
 
-/// How many of the list's albums the page shows.
+/// How many of the list's albums the page shows, from the top of the day's pool.
 const SHOWN: usize = 100;
+const _: () = assert!(SHOWN <= today::POOL);
+
+/// How many of the list's missing albums, by the library's artists, the page shows.
+const MISSING: usize = 25;
 
 /// Answers `GET /status/recommendations` with the page: the list's albums, or why there is
 /// no list, with a 200; a list that can't be read is a 500 with the error.
@@ -43,20 +47,20 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         Ok(list) => list,
         Err(error) => return state(&error).ok_or_else(|| error.to_string()),
     };
+    // The list shown is the top of the pool the day's albums are drawn from.
     let pool = list
-        .albums(
-            &Filter::default(),
-            false,
-            Sort::Score,
-            0,
-            today::POOL.max(SHOWN),
-        )
+        .albums(&Filter::default(), false, Sort::Score, 0, today::POOL)
         .map_err(|error| error.to_string())?
         .items;
     let shown: Vec<&Listed> = pool.iter().take(SHOWN).collect();
     let date = today::date(clock.now());
-    let drawn = today::draw(&pool[..pool.len().min(today::POOL)], &date);
-    let values = values(config, shown.iter().chain(&drawn).copied())?;
+    let drawn = today::draw(&pool, &date);
+    let lacking = list
+        .albums(&Filter::default(), true, Sort::Score, 0, MISSING)
+        .map_err(|error| error.to_string())?
+        .items;
+    let missing: Vec<&Listed> = lacking.iter().collect();
+    let values = values(config, shown.iter().chain(&drawn).chain(&missing).copied())?;
     let today = albums(
         "today",
         "Today",
@@ -79,7 +83,17 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         &shown,
         &values,
     );
-    Ok(today + &list)
+    let missing = albums(
+        "missing",
+        "Missing",
+        &format!(
+            "The first {MISSING} albums of the list by artists the library has, which it \
+             doesn't have."
+        ),
+        &missing,
+        &values,
+    );
+    Ok(today + &list + &missing)
 }
 
 /// The card for a list that isn't there to show, in the words `POST /v1/recommendations`
