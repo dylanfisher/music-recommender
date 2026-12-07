@@ -122,8 +122,8 @@ impl Section {
         }
     }
 
-    /// How many albums its page shows.
-    fn shown(self) -> usize {
+    /// How many albums its page shows; [`View::shows`] says how many a page shows of it.
+    fn whole(self) -> usize {
         match self {
             Self::Today => today::DRAWN,
             Self::Recommended => SHOWN,
@@ -168,6 +168,22 @@ impl View {
         match self {
             Self::Overview => "Overview",
             Self::Section(section) => section.title(),
+        }
+    }
+
+    /// The sections on it: all of them on the overview, its own on a section's page.
+    fn sections(self) -> impl Iterator<Item = Section> {
+        Section::ALL
+            .into_iter()
+            .filter(move |&section| self == Self::Overview || self == Self::Section(section))
+    }
+
+    /// How many of `section`'s albums it shows: the first `HEAD` on the overview, the whole
+    /// section on its page.
+    fn shows(self, section: Section) -> usize {
+        match self {
+            Self::Overview => HEAD,
+            Self::Section(_) => section.whole(),
         }
     }
 
@@ -247,34 +263,31 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
     // One reading of the clock, so the date shown is the draw's across midnight.
     let now = clock.now();
     let date = today::date(now);
-    // Each section with the albums shown and whether it holds more than those.
-    let sections: Vec<(Section, Vec<Listed>, bool)> = match view {
-        View::Overview => Section::ALL
-            .iter()
-            .map(|&section| {
-                // One more than the head says whether the section has more to see.
-                let mut albums = section.albums(&list, now, HEAD + 1)?;
-                let more = albums.len() > HEAD;
-                albums.truncate(HEAD);
-                Ok((section, albums, more))
-            })
-            .collect::<Result<_, String>>()?,
-        View::Section(section) => {
-            vec![(section, section.albums(&list, now, section.shown())?, false)]
-        }
-    };
+    // Each section on the page, read one album past what the page shows of it, which says
+    // whether there is more to see on the section's own page.
+    let sections = view
+        .sections()
+        .map(|section| {
+            Ok((
+                section,
+                section.albums(&list, now, view.shows(section) + 1)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let stored = community::stored_by_id(
         &config.data_dir,
         sections
             .iter()
-            .flat_map(|(_, albums, _)| albums)
+            .flat_map(|(_, albums)| albums)
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
     Ok(sections
         .iter()
-        .map(|(section, shown, more)| {
-            let see_all = if *more {
+        .map(|&(section, ref read)| {
+            let shows = view.shows(section);
+            let whole = view == View::Section(section);
+            let see_all = if read.len() > shows && !whole {
                 format!(
                     "<a class=\"button button-outline button-sm\" href=\"{}\">See all</a>",
                     section.path()
@@ -282,16 +295,17 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
             } else {
                 String::new()
             };
+            let description = if whole {
+                section.description(&date)
+            } else {
+                section.head_description(&date)
+            };
             albums(
                 section.segment(),
                 section.title(),
-                &if view == View::Overview {
-                    section.head_description(&date)
-                } else {
-                    section.description(&date)
-                },
+                &description,
                 &see_all,
-                shown,
+                read.iter().take(shows),
                 &stored,
             )
         })
