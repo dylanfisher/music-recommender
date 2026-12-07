@@ -506,7 +506,7 @@ fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
 #[test]
 fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
     let (addr, _, _) = server("sub-tabs", &Setup::Scored, None);
-    for (open, _) in PAGES {
+    for (open, name) in PAGES {
         let body = page(addr, open);
         assert!(body.starts_with("<!doctype html>"), "{body}");
         // The pages' tabs mark Recommendations on every one of its pages.
@@ -516,6 +516,13 @@ fn each_page_marks_its_own_sub_tab_under_the_recommendations_tab() {
             ),
             "{open}\n{body}"
         );
+        // Each section's page has its own title; the overview keeps the tab's.
+        let title = if open == PATH {
+            "<title>Recommendations · music-recommender</title>".to_string()
+        } else {
+            format!("<title>{name} · Recommendations · music-recommender</title>")
+        };
+        assert!(body.contains(&title), "{title}\n{body}");
         let expected: Vec<(String, String, bool)> = PAGES
             .iter()
             .map(|&(path, name)| (path.to_string(), name.to_string(), path == open))

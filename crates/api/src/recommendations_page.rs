@@ -197,7 +197,14 @@ pub(crate) fn answer(view: View, config: &Config, clock: &dyn Clock) -> Reply {
     Reply::html(
         code,
         vec![],
-        page::document(Tab::Recommendations, &(tabs + &cards)),
+        page::document_of(
+            Tab::Recommendations,
+            match view {
+                View::Overview => None,
+                View::Section(section) => Some(section.title()),
+            },
+            &(tabs + &cards),
+        ),
     )
 }
 

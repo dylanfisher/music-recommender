@@ -48,6 +48,12 @@ impl Tab {
 /// reloads every `REFRESH_SECONDS`; a page with a form to fill in doesn't, since a reload
 /// would wipe what was typed.
 pub(crate) fn document(tab: Tab, body: &str) -> String {
+    document_of(tab, None, body)
+}
+
+/// [`document`] for one of `tab`'s own pages, `page` with `Some` its name, which comes first
+/// in the title so two of the tab's pages open in a browser can be told apart.
+pub(crate) fn document_of(tab: Tab, page: Option<&str>, body: &str) -> String {
     let reload = tab == Tab::Status;
     let refresh = if reload {
         format!("<meta http-equiv=\"refresh\" content=\"{REFRESH_SECONDS}\">\n")
@@ -66,9 +72,10 @@ pub(crate) fn document(tab: Tab, body: &str) -> String {
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          {refresh}\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{} · {NAME}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<main>\n\
+         <title>{}{} · {NAME}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<main>\n\
          <header>\n<h1>{NAME}</h1>\n<nav class=\"tabs\">{tabs}</nav>\n</header>\n\
          {body}{footer}</main>\n</body>\n</html>\n",
+        page.map_or_else(String::new, |page| format!("{page} · ")),
         tab.name()
     )
 }
