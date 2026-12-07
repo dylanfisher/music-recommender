@@ -24,7 +24,7 @@ The pages have no JavaScript and must work in macOS 12's Safari
 - **An overview and a page for each section.** `GET /status/recommendations` shows each
   section's first 5 albums (`HEAD`) in its card, under a line saying it shows the section's
   first 5, and a "See all" button to the section's page in the card's header when the
-  section holds more than those 5; the overview reads a 6th album to know. Each section's
+  section holds more than those 5. Each section's
   page shows the section whole, as the one page did, under the description the card had:
   `/status/recommendations/today` the day's up to 12, `/recommended` the list's first 100,
   `/missing` the first 25 missing albums. The rows and Discogs links are as before. The
@@ -47,13 +47,18 @@ The pages have no JavaScript and must work in macOS 12's Safari
   sections".
 - **The sections are listed once.** `recommendations_page::Section` is an enum whose arms
   give each section's path segment, title, description, count on its page and how its
-  albums are read; `Section::ALL` gives their order. The sub-tabs, the route, the paths a GET
-  reaches (`request::pages`), the 405's message and the overview all walk it. A new section,
-  such as phase 17's lately list, is a variant, its place in `ALL` and its arms.
-- **Each page reads what it shows.** A section's page reads its own albums: Today the pool of
-  300 it draws from, Recommended its 100, Missing the `missing` walk up to 25. The overview
-  reads the pool for the draw, the list's first 5 and the first 5 missing albums. The
-  community values are read once a page, for the albums it shows.
+  albums are read; `Section::ALL` gives their order. The sub-tabs, the route, the match of a
+  request's path (`recommendations_page::place`, which compares the path with each segment
+  without building the paths), the 405's message and the overview all walk it. `View` says
+  which sections a page holds and how many albums of each it shows (`View::shows`). A new
+  section, such as phase 17's lately list, is a variant, its place in `ALL` and its arms.
+- **Each page reads what it shows, and one more.** A section's page reads its own albums:
+  Today the pool of 300 it draws from, Recommended its 100, Missing the `missing` walk up to
+  25. The overview reads the pool for the draw, the list's first 5 and the first 5 missing
+  albums. Each read goes one album past what the page shows, which on the overview says
+  whether a section has more to see; on a section's page the extra album is a row of the
+  stored list read and not shown, the price of deciding how many a page shows in one place.
+  The community values are read once a page.
 - **The states hold on every page.** No catalog, no profile, no list, a list out of date or
   being scored are the same card on each of the four pages, and a list that can't be read
   is the same 500, each under the sub-tabs, so the owner can still move between them.
@@ -82,9 +87,11 @@ The pages have no JavaScript and must work in macOS 12's Safari
 - **A table of sections** (segment, title, a function) instead of an enum — rejected: each
   section reads and describes itself differently, and an enum's `match` makes the compiler
   name every place a new section has to fill in.
-- **The overview reusing the pool for Recommended's first 5** — rejected: the read of 5 from
-  the top of the stored list is cheap, and each section reading for itself keeps a new
-  section from having to know about the others' reads.
+- **The overview reusing the pool for Recommended's first 5** — rejected: `List::albums`
+  isn't cached, so the second read re-reads the marks and walks the top of the stored list,
+  but that is under a millisecond (the whole Recommended page of 100 takes 8 ms), and each
+  section reading for itself keeps a new section from having to know about the others'
+  reads.
 - **A sub-page's 404 as an HTML page** — rejected: every other refusal of a page's path, the
   405 and the 400, is JSON, and the 404 is the one the routes already send.
 - **The 405 for an unknown sub-page**, as before — rejected: the plan asks for the 404, and
@@ -103,8 +110,8 @@ The pages have no JavaScript and must work in macOS 12's Safari
 - Measured on ADR 0022's generated 1M set scored from 4,000 seeds on mbp2021, release build
   under `nice` (`budget_of_the_page_on_1m_generated_releases` in
   `crates/api/tests/recommendations_page.rs`), 20 GETs each, the median and the slowest:
-  the overview 40 ms and 44 ms, 16,067 bytes; Today 14 ms and 14 ms, 16,315 bytes;
-  Recommended 8 ms and 9 ms, 63,983 bytes; Missing 31 ms and 32 ms, 9,740 bytes. The budget is
+  the overview 38 ms and 39 ms, 15,839 bytes; Today 13 ms and 14 ms, 16,352 bytes;
+  Recommended 8 ms and 9 ms, 64,026 bytes; Missing 29 ms and 30 ms, 9,779 bytes. The budget is
   200 ms and 300 KB for each. The one page was 37 ms and 66,815 bytes. Most of the overview's
   and Missing's time is the `missing` walk, which reads far down the generated list to find a
   few albums by the seeds' artists, whether it stops at 5 or 25.
