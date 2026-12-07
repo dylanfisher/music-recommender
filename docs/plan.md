@@ -990,32 +990,32 @@ test over HTTP.
 
 ### 19. A download from the page
 
-The owner (2026-12-06): a download button on the recommendations, queuing the album in the
-player's downloads "without repeating ourselves"; of the ways offered, "add the fetch on
-click". The service owns the jobs and the player lists them (`/v1/downloads/list`), so a job
-made here appears in the player with no change to it and no change to a `/v1` shape. A job
-needs the release's tracklist, which the service's catalog doesn't hold (it keeps a count), so
-the service asks the Discogs API for the one release when the button is pressed. Decisions go
-in ADR 0047. Built after phases 17 and 18.
+Result (2026-12-07, [ADR 0047](decisions/0047-a-download-from-the-recommendations-pages.md)):
+each album of the recommendations pages has a Download button, a form POST under
+[ADR 0040](decisions/0040-status-page-forms.md)'s check, answered with a 303. A press asks the
+Discogs API for the one release (a master's main release), builds the tracklists by the
+player's `flattenings` rules and makes a `flac` job with the source `recommendation` through
+the store's `create`, so the player lists it with no change to it or to a `/v1` shape. One
+press runs at a time and another is told to press again; a 429 holds the presses for its
+`Retry-After`, from 5 s to 10 minutes; an album with a job under way shows its state and asks
+Discogs nothing; a failure leaves a note on the row for an hour. No button while the downloads
+are off. The pages are open, so anyone on the LAN can queue a download. With the buttons the
+pages take 7 to 39 ms and at most 84 KB, against 200 ms and 300 KB. The gate: two
+`/code-review high` rounds, three important findings on presses at once and six nits, then
+eight nits, all fixed but one rewrap; one cleanup review, six of nine applied.
 
-- [ ] **19.1 The tracklist.** One release fetched from the Discogs API through the existing
-      client and its pacing, and turned into the one or two tracklists `create` takes: the
-      player's `ReleaseTracklist.flattenings` rules (`docs/downloads.md`, and the player's
-      source in `~/projects/music-player`, read only), index tracks and missing positions
-      included. A master's album uses its main release. Tests against the local stub.
-- [ ] **19.2 The button.** A Download button on each album of the recommendations pages: a
-      form POST guarded as the pages' forms are ([ADR 0040](decisions/0040-status-page-forms.md)),
-      answered with a 303. It queues the job through the code `/v1/downloads/create` uses,
-      with `source: "recommendation"` and the `flac` policy. An album with a job that isn't
-      terminal shows the job's state in place of the button; a failed fetch or a refused
-      create shows its reason. No button while downloads are off.
-- [ ] **19.3 Docs.** ADR 0047, api.md's Status page section, recommendations.md, downloads.md.
-- [ ] **Budgets:** the pages stay under 200 ms and 300 KB with the buttons; a press answers
-      in the API's pace for one request.
+Deferred: the button was built against the stub alone, so the first real press is the
+owner's; the flattening rules are a second copy of the player's, to keep in step; durations
+use the service's parser, which differs from the player's for `4:60` and a lone `45`; no test
+counts connections to prove a refused press holds none, or covers the sync yielding after a
+press; the job lookup wasn't timed with a downloads database that holds jobs.
+
 - [ ] **Checkpoint (owner):** press Download on an album and see the job in the player.
 
 ## Waiting on the owner
 
+- **Phase 19 checkpoint:** press Download on a recommended album and see the job in the
+  player's downloads; it is the button's first run against Discogs and slskd.
 - **Phase 17 checkpoint:** after a week of listening, judge the lately list on
   `/status/recommendations/lately`; the history starts with the first profile kept after the
   install.
