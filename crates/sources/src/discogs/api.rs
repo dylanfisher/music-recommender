@@ -1,11 +1,12 @@
 //! The Discogs API client: `GET /releases/{id}` for a release's reply and the values scoring
-//! reads from it, and `GET /artists/{id}/releases` and `GET /masters/{id}/versions` for a page
-//! of a list with each row's owners and wants, one request at a time. Pacing is the caller's,
-//! with [`super::pacing`].
+//! reads from it, or for what a download's snapshot reads from it, and
+//! `GET /artists/{id}/releases` and `GET /masters/{id}/versions` for a page of a list with
+//! each row's owners and wants, one request at a time. Pacing is the caller's, with
+//! [`super::pacing`].
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use ureq::Agent;
 use ureq::http::{HeaderMap, StatusCode};
 
@@ -78,8 +79,58 @@ pub struct ListRow {
     pub want: u64,
 }
 
-/// What a request came to. `T` is what a 200 is read as: a release's [`Community`] values,
-/// or a list's [`Page`].
+/// What a download's snapshot reads from a release's reply (downloads.md, The release
+/// snapshot), under the API's names and as the API writes them: nothing is trimmed or
+/// parsed. Other keys are ignored; a key of the wrong type fails the read, and a list that is
+/// missing or `null` reads as empty.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Tracklist {
+    /// `id`, which a caller checks against the one it asked for.
+    pub id: u64,
+    /// `title`.
+    pub title: String,
+    /// `artists`, in order.
+    #[serde(default, deserialize_with = "or_empty")]
+    pub artists: Vec<Credit>,
+    /// `released`: `1979`, `1979-03-00` or `1979-03-15`, when the release has one.
+    pub released: Option<String>,
+    /// `tracklist`, in order.
+    #[serde(default, rename = "tracklist", deserialize_with = "or_empty")]
+    pub rows: Vec<Row>,
+}
+
+/// One of a release's `artists`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Credit {
+    /// `name`, the artist's name on Discogs, with its `(2)` where it has one.
+    pub name: String,
+    /// `join`: the word written between this artist and the next, often empty.
+    pub join: Option<String>,
+}
+
+/// One row of a release's `tracklist`: a track, a heading, or an index track with its parts.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Row {
+    /// `position`, often empty for a heading or an index track.
+    pub position: Option<String>,
+    /// `title`.
+    pub title: String,
+    /// `duration`: `4:45`, often empty.
+    pub duration: Option<String>,
+    /// `sub_tracks`: an index track's parts.
+    #[serde(default, deserialize_with = "or_empty")]
+    pub sub_tracks: Vec<Row>,
+}
+
+/// A list that may be missing or `null`, read as empty.
+fn or_empty<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// What a request came to. `T` is what a 200 is read as: a release's [`Community`] values or
+/// [`Tracklist`], or a list's [`Page`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome<T = Community> {
     /// 200: the body exactly as read, which the sync keeps whole (ADR 0019), and the values
@@ -219,6 +270,13 @@ impl Client {
     #[must_use]
     pub fn release(&self, release_id: u64) -> Reply {
         self.get(&format!("/releases/{release_id}"), parse)
+    }
+
+    /// Requests one release for what a download's snapshot reads from it: the same request as
+    /// [`Client::release`], read for another part of the reply.
+    #[must_use]
+    pub fn tracklist(&self, release_id: u64) -> Reply<Tracklist> {
+        self.get(&format!("/releases/{release_id}"), parse_tracklist)
     }
 
     /// Requests page `page`, from 1, of an artist's releases, `PER_PAGE` rows a page.
@@ -369,6 +427,13 @@ fn parse(body: String) -> Outcome {
             },
             body,
         },
+        Err(error) => Outcome::ReleaseProblem(format!("release JSON: {error}")),
+    }
+}
+
+fn parse_tracklist(body: String) -> Outcome<Tracklist> {
+    match serde_json::from_str::<Tracklist>(&body) {
+        Ok(values) => Outcome::Found { values, body },
         Err(error) => Outcome::ReleaseProblem(format!("release JSON: {error}")),
     }
 }

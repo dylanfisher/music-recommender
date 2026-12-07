@@ -6,7 +6,9 @@ mod stub;
 use std::net::TcpListener;
 use std::time::Duration;
 
-use sources::discogs::api::{Client, Community, ListRow, Outcome, Page, RateLimit};
+use sources::discogs::api::{
+    Client, Community, Credit, ListRow, Outcome, Page, RateLimit, Row, Tracklist,
+};
 use stub::{Stub, reply};
 
 const TOKEN: &str = "made-up-token";
@@ -312,4 +314,89 @@ fn a_list_row_without_its_counts_is_a_problem_and_a_list_shares_the_statuses() {
     let stub = Stub::start(|_| reply(429, &[("Retry-After", "7")], ""));
     let outcome = Client::new(&stub.url, TOKEN).artist_releases(1, 1).outcome;
     assert_eq!(outcome, Outcome::RateLimited(Some(Duration::from_secs(7))));
+}
+
+/// A made-up release with headings and an index track, in the API's shape.
+const INDEX_TRACK_JSON: &str = include_str!("fixtures/discogs-api/release-index-track.json");
+
+/// A row of a tracklist as the reply has it.
+fn row(position: &str, title: &str, duration: &str, sub_tracks: Vec<Row>) -> Row {
+    Row {
+        position: Some(position.to_string()),
+        title: title.to_string(),
+        duration: Some(duration.to_string()),
+        sub_tracks,
+    }
+}
+
+#[test]
+fn reads_a_release_s_tracklist_as_the_reply_writes_it() {
+    let stub = Stub::start(|_| reply(200, &[], INDEX_TRACK_JSON));
+    let reply = Client::new(&stub.url, TOKEN).tracklist(5151);
+    let expected = Tracklist {
+        id: 5151,
+        // Nothing is trimmed: the snapshot's rules do that.
+        title: " Made-Up Suite Album ".to_string(),
+        artists: vec![
+            Credit {
+                name: "Made-Up Artist (2)".to_string(),
+                join: Some("&".to_string()),
+            },
+            Credit {
+                name: "Other Made-Up Artist".to_string(),
+                join: Some(String::new()),
+            },
+        ],
+        released: Some("1999-05-00".to_string()),
+        rows: vec![
+            row("", "Side A", "", vec![]),
+            row("A1", "Opening", "3:30", vec![]),
+            row(
+                "",
+                "The Made-Up Suite",
+                "",
+                vec![
+                    row("A2a", "Part One", "2:00", vec![]),
+                    row("A2b", "Part Two", "2:30", vec![]),
+                ],
+            ),
+            row("", "Side B", "", vec![]),
+            row("B1", "Closing", "", vec![]),
+        ],
+    };
+    assert_eq!(
+        reply.outcome,
+        Outcome::Found {
+            values: expected,
+            body: INDEX_TRACK_JSON.to_string(),
+        }
+    );
+    assert_eq!(stub.next_request().path, "/releases/5151");
+}
+
+#[test]
+fn a_tracklist_s_missing_lists_are_empty_and_a_wrong_type_is_a_release_problem() {
+    let stub = Stub::start(|request| {
+        let body = match request.path.as_str() {
+            "/releases/1" => r#"{"id": 1, "title": "T", "released": null, "tracklist": null}"#,
+            "/releases/2" => r#"{"id": 2, "title": "T", "tracklist": [{"title": 3}]}"#,
+            _ => r#"{"id": 3}"#,
+        };
+        reply(200, &[], body)
+    });
+    let client = Client::new(&stub.url, TOKEN);
+    let Outcome::Found { values, .. } = client.tracklist(1).outcome else {
+        panic!("not found");
+    };
+    assert_eq!(
+        (values.artists, values.released, values.rows),
+        (vec![], None, vec![])
+    );
+    for id in [2, 3] {
+        let outcome = client.tracklist(id).outcome;
+        assert!(
+            matches!(&outcome, Outcome::ReleaseProblem(m) if m.starts_with("release JSON")),
+            "{id}: {outcome:?}"
+        );
+    }
 }

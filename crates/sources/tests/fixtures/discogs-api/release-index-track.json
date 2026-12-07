@@ -1,0 +1,83 @@
+{
+  "id": 5151,
+  "status": "Accepted",
+  "year": 1999,
+  "resource_url": "https://api.discogs.com/releases/5151",
+  "artists": [
+    {
+      "name": "Made-Up Artist (2)",
+      "anv": "Made-Up",
+      "join": "&",
+      "role": "",
+      "tracks": "",
+      "id": 1001,
+      "resource_url": "https://api.discogs.com/artists/1001"
+    },
+    {
+      "name": "Other Made-Up Artist",
+      "anv": "",
+      "join": "",
+      "role": "",
+      "tracks": "",
+      "id": 1002,
+      "resource_url": "https://api.discogs.com/artists/1002"
+    }
+  ],
+  "community": {
+    "have": 10,
+    "want": 20,
+    "rating": {
+      "count": 3,
+      "average": 4.0
+    }
+  },
+  "master_id": 0,
+  "title": " Made-Up Suite Album ",
+  "released": "1999-05-00",
+  "tracklist": [
+    {
+      "position": "",
+      "type_": "heading",
+      "title": "Side A",
+      "duration": ""
+    },
+    {
+      "position": "A1",
+      "type_": "track",
+      "title": "Opening",
+      "duration": "3:30"
+    },
+    {
+      "position": "",
+      "type_": "index",
+      "title": "The Made-Up Suite",
+      "duration": "",
+      "sub_tracks": [
+        {
+          "position": "A2a",
+          "type_": "track",
+          "title": "Part One",
+          "duration": "2:00"
+        },
+        {
+          "position": "A2b",
+          "type_": "track",
+          "title": "Part Two",
+          "duration": "2:30"
+        }
+      ]
+    },
+    {
+      "position": "",
+      "type_": "heading",
+      "title": "Side B",
+      "duration": ""
+    },
+    {
+      "position": "B1",
+      "type_": "track",
+      "title": "Closing",
+      "duration": ""
+    }
+  ]
+}
