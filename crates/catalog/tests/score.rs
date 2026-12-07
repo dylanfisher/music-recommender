@@ -155,6 +155,7 @@ fn a_list_written_reads_back_in_rank_order_with_its_reasons() {
             seeds: 3,
             candidates: 2,
             finished_at: 200,
+            played: None,
         }
     );
     assert_eq!(all(&scores), rows());

@@ -207,3 +207,29 @@ fn the_sweep_keeps_a_list_that_fails_to_open_for_a_reason_other_than_damage() {
     );
     assert_eq!(read(&dir, &Seed::Album(1)), Some(1));
 }
+
+#[test]
+fn the_lately_list_keeps_the_albums_played_it_was_scored_from_beside_the_folder() {
+    let dir = data_dir("seed_list", "lately");
+    assert!(matches!(
+        seed_list::open_lately(&dir),
+        Kept::Unusable(Unusable::Missing)
+    ));
+    let computed = seed_list::lately_writer(&dir)
+        .unwrap()
+        .with_played(7)
+        .finish(&inputs("lately"), 0, 200)
+        .unwrap();
+    assert_eq!(computed.played, Some(7));
+    let Kept::Usable(_, read) = seed_list::open_lately(&dir) else {
+        panic!("no lately list");
+    };
+    assert_eq!(read, computed);
+    assert!(dir.join("lately.sqlite").exists());
+    // A seed list records none.
+    write(&dir, &Seed::Album(1), 1, &inputs("a"), 300);
+    let Kept::Usable(_, seed) = seed_list::open(&dir, &Seed::Album(1)) else {
+        panic!("no seed list");
+    };
+    assert_eq!(seed.played, None);
+}

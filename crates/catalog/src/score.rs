@@ -52,7 +52,8 @@ const RUNNING_FILE: &str = "scores.running";
 /// The database's name in its errors.
 const NAME: &str = "scores";
 
-/// `computed` has the one row the rebuild wrote last. `candidate` is the list, `rank` 1 the
+/// `computed` has the one row the rebuild wrote last; its `played` is set for the lately list
+/// only. `candidate` is the list, `rank` 1 the
 /// best; `candidate_artist`, `candidate_style`, `reason` and `reason_item` are keyed by the
 /// candidate's rank. Which of a reason's columns are set depends on its kind, as [`Reason`]
 /// says. `artist` is the roll-up of the candidates, `rank` 1 the best, with the rank of the
@@ -68,7 +69,8 @@ CREATE TABLE IF NOT EXISTS computed (
     community_weight REAL NOT NULL,
     seeds INTEGER NOT NULL,
     candidates INTEGER NOT NULL,
-    finished_at INTEGER NOT NULL
+    finished_at INTEGER NOT NULL,
+    played INTEGER
 );
 CREATE TABLE IF NOT EXISTS candidate (
     rank INTEGER PRIMARY KEY,
@@ -213,6 +215,9 @@ pub struct Computed {
     pub candidates: u64,
     /// When the rebuild finished, in seconds since the Unix epoch.
     pub finished_at: i64,
+    /// The albums played in the last 30 days that the lately list was scored from, untagged
+    /// ones included (ADR 0045); `None` for every other list.
+    pub played: Option<u64>,
 }
 
 /// One candidate of the list.
@@ -374,6 +379,8 @@ pub struct Writer {
     rank: u64,
     /// The rank the next artist takes.
     artist_rank: u64,
+    /// What [`Computed::played`] records.
+    played: Option<u64>,
 }
 
 impl Writer {
@@ -404,7 +411,18 @@ impl Writer {
             connection,
             rank: 1,
             artist_rank: 1,
+            played: None,
         })
+    }
+
+    /// This writer, recording that the list was scored from `played` albums played lately:
+    /// the lately list's ([`Computed::played`]).
+    #[must_use]
+    pub fn with_played(self, played: u64) -> Self {
+        Self {
+            played: Some(played),
+            ..self
+        }
     }
 
     /// Adds `row` at the next rank: the caller adds the list best first.
@@ -548,6 +566,7 @@ impl Writer {
             path,
             connection,
             rank,
+            played,
             ..
         } = self;
         let fail = |error| FinishError::Failed(DatabaseError::new(NAME, &path, error));
@@ -556,12 +575,13 @@ impl Writer {
             seeds,
             candidates: rank - 1,
             finished_at: now,
+            played,
         };
         connection
             .execute(
                 "INSERT INTO computed (catalog_set, catalog_swapped_at, profile_digest,
-                 scoring_version, community_weight, seeds, candidates, finished_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 scoring_version, community_weight, seeds, candidates, finished_at, played)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     computed.inputs.catalog_set,
                     computed.inputs.catalog_swapped_at,
@@ -570,7 +590,8 @@ impl Writer {
                     computed.inputs.community_weight,
                     computed.seeds,
                     computed.candidates,
-                    computed.finished_at
+                    computed.finished_at,
+                    computed.played
                 ],
             )
             .and_then(|_| connection.execute_batch(INDEXES))
@@ -645,7 +666,7 @@ impl Scores {
         self.connection
             .query_row(
                 "SELECT catalog_set, catalog_swapped_at, profile_digest, scoring_version,
-                 community_weight, seeds, candidates, finished_at
+                 community_weight, seeds, candidates, finished_at, played
                  FROM computed",
                 [],
                 |row| {
@@ -660,6 +681,7 @@ impl Scores {
                         seeds: row.get(5)?,
                         candidates: row.get(6)?,
                         finished_at: row.get(7)?,
+                        played: row.get(8)?,
                     })
                 },
             )
