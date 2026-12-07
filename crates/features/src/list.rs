@@ -29,6 +29,7 @@ use crate::clock::Clock;
 use crate::community::{self, ReadError};
 use crate::detail::{self, Detail, Details};
 use crate::feedback::{self, FeedbackError};
+use crate::lately;
 use crate::profile::{self, Album as LibraryAlbum, Profile, ProfileError};
 use crate::reason;
 use crate::rescore::{self, Listed, RescoreError};
@@ -412,6 +413,40 @@ impl List {
             catalog,
             library: detail::library(&profile),
         })
+    }
+
+    /// The lately list kept on disk (ADR 0045), with how many albums were played in the last
+    /// 30 days to when it was scored; `None` when none has been scored, or one of another
+    /// shape is kept, which the next rebuild replaces.
+    ///
+    /// # Errors
+    ///
+    /// When there is no catalog or kept profile, the list is damaged or can't be opened, or
+    /// the history can't be read.
+    pub fn lately(config: &Config) -> Result<Option<(Self, usize)>, ListError> {
+        let data_dir = &config.data_dir;
+        let (scores, computed) = match seed_list::open_lately(data_dir) {
+            Kept::Usable(scores, computed) => (scores, computed),
+            Kept::Unusable(Unusable::Missing | Unusable::OtherShape) => return Ok(None),
+            Kept::Unusable(Unusable::Damaged(error)) | Kept::Failed(error) => {
+                return Err(error.into());
+            }
+        };
+        let (catalog, profile) = load(data_dir)?;
+        let played = lately::read(data_dir, &profile, computed.finished_at)?.len();
+        let heading = format!(
+            "the albums played lately: the list computed from {} seeds, {} candidates",
+            computed.seeds, computed.candidates
+        );
+        let list = Self {
+            data_dir: data_dir.clone(),
+            heading,
+            scores,
+            computed,
+            catalog,
+            library: detail::library(&profile),
+        };
+        Ok(Some((list, played)))
     }
 
     /// The details of `albums`, in their order, read now.

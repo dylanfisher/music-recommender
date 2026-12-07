@@ -43,7 +43,7 @@ const POOL: usize = 600;
 const CAP: usize = 2;
 /// An album played within this many days is never among the day's albums; the relations
 /// link to the albums played within them.
-pub(crate) const RECENT_DAYS: i64 = 30;
+pub const RECENT_DAYS: i64 = 30;
 /// The days over which an album played comes back: after this many it scores `1 − 1/e`,
 /// about 0.63, of an album never played.
 const COMES_BACK_DAYS: f64 = 180.0;
