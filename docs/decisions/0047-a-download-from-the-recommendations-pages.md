@@ -63,12 +63,18 @@ work in macOS 12's Safari ([ADR 0041](0041-the-pages-look.md)).
   for that pacing; the browser waits with it. A 429 or other trouble isn't retried: its
   reason shows on the row and the owner presses again.
 - **Discogs's hold on the presses.** The presses keep, beside their lock, when Discogs lets
-  them ask again: a 429 holds them until its `Retry-After` (60 s without one), and a reply
-  whose `Remaining` says it took the window's last request (0 or 1, as the sync's pacer
-  reads it) for a window. Until then a press asks Discogs nothing, and its row says "Discogs
-  asked for a pause; press again after HH:MM:SS UTC". The hold is the presses' own: the
-  sync's pacer doesn't read it, and a sync paused by the owner or yielding to the player
-  doesn't hold a press, which is the owner's explicit request for one release.
+  them ask again: a 429 holds them for its `Retry-After`, 60 s without one, bounded as the
+  sync's pacer bounds its own wait after a 429: at least its first backoff, 5 s, so a
+  `Retry-After: 0` still holds, and at most its longest, 10 minutes, so a `Retry-After` of
+  an hour holds 10 minutes (`pacing::FIRST_BACKOFF` and `MAX_BACKOFF`). Until then a press
+  asks Discogs nothing, and its row says "Discogs asked for a pause; press again in N s",
+  the seconds left rounded up, as the 429's own note says "try again in N s". A reply whose
+  `Remaining` says the window is spent doesn't hold the presses: the sync, at its usual
+  rate, spends it often, and a hold of a window would block each press after one for a
+  minute. That wait is the pacer's, which each press sleeps through before it sends. The
+  hold is the presses' own: the sync's pacer doesn't read it, and a sync paused by the owner
+  or yielding to the player doesn't hold a press, which is the owner's explicit request for
+  one release.
 - **The player's rules, copied.** The snapshot is what the player would send for the same
   release from its catalog, read from music-player's `Core/Discogs`:
   - `ApiRelease.fetched`: text trimmed; an empty position or duration is none; a row with
@@ -106,10 +112,15 @@ work in macOS 12's Safari ([ADR 0041](0041-the-pages-look.md)).
   of the release, the catalog lacking the master, the hold or another press under way, the
   database failing, or the store's refusal (`already_active`, now only when the player
   made a job between the press's lookup and its write). A note is cut to 200 characters,
-  the last an ellipsis, since an error can quote Discogs's reply. The notes are kept in the
-  server's memory, by album: a later press of the album replaces its note or, when it makes
-  a job or finds one under way, takes it away; a note shows for an hour; at most 100 are
-  kept, the oldest dropped first; a restart forgets them.
+  the last an ellipsis, since an error can quote Discogs's reply. Every row on the page
+  shows its album's note, a master the catalog has no main release for included, which
+  keeps its button. A row with a job shows the job's badge alone: a note left before the
+  job was made, by the player or by a press that lost the lock while the job's own press
+  went through, says nothing true beside it, and a press of the album being queued writes
+  no note. The notes are kept in the server's memory, by album: a later press of the album
+  replaces its note or, when it makes a job or finds one under way, takes it away; a note
+  shows for an hour; past 100 kept, the note left longest ago is dropped, shown or not; a
+  restart forgets them.
 - **No button while the downloads are off** (no `[slskd]` and `[staging]` tables): the rows
   are as before, and a POST says the downloads are off.
 
@@ -139,13 +150,16 @@ work in macOS 12's Safari ([ADR 0041](0041-the-pages-look.md)).
 - **The player's duration and year parsers copied** — rejected: the service has its own,
   `primitives::duration`, which reads `4:60` and a lone `45` as no length where the player
   reads 300 s and nothing, and `primitives::date::year`, which wants four digits where the
-  player takes any number above 0, so `+199` or ` 199` have no year here. Only a row with no
+  player takes any number above 0 in the first four characters, so `+199`, ` 199` and a
+  `released` shorter than four characters (`199`, `7`) have no year here. Only a row with no
   position and such a length is read differently (a heading here, a track there), which no
-  real release has been seen to have, and no Discogs date has a sign or a space.
+  real release has been seen to have, and Discogs's dates begin with a four-digit year.
 - **Presses side by side**, each paced on its own — rejected: two would read the same sends
   and go out together, and a burst of posts would hold the server's connections through
   their waits, locking the player out of `/v1`. **Queuing a press behind the one in flight**
   instead of answering it at once — rejected for the same connections.
+- **A spent window holding the presses**, as a 429 does — tried first and replaced: with the
+  sync running, each press held the next for a minute; the pacer's own wait is enough.
 - **The sync's pause holding the presses** — rejected: the pause is for the sync's own
   work; the owner pressing a button asks for one request now.
 - **A downloads read error as the page's 500** — tried first and replaced: it hid the

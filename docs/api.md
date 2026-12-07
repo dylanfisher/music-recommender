@@ -140,13 +140,14 @@ overview and each section's page and marks the one open.
   `create`), and makes the job as [`create`](#post-v1downloadscreate) does, with
   `source: "recommendation"` and the `flac` policy. One press is queued at a time: a press
   that comes meanwhile is answered at once and its row says to press again. After Discogs
-  answers a 429, or a reply that took its window's last request, the presses ask nothing
-  until the wait is up, and a press meanwhile says when to press again. A row whose album
+  answers a 429, the presses ask nothing for its `Retry-After`, from 5 s to 10 minutes, and
+  a press meanwhile says how many seconds are left. A row whose album
   has a job that isn't terminal, found by the release, shows the job's state in place of
   the button. A press that made no job (Discogs's answer, a release the rules refuse, the
   master missing from the catalog, the wait above, another press under way) shows its
   reason, cut to 200 characters, on the album's row for an hour or until the next press of
-  the album; the service keeps these notes in memory and forgets them on a restart. When
+  the album, unless the row shows a job, whose state is shown alone; the service keeps
+  these notes in memory and forgets them on a restart. When
   the downloads database can't be read, the pages show their albums without buttons and
   one line says why. The POST is taken under the forms' `Host` and `Origin` rule below,
   else an HTML 403; a body that isn't the one field, or a press while the downloads are
