@@ -437,13 +437,17 @@ fn a_kept_profile_that_doesnt_parse_is_measured_from_as_none() {
 }
 
 #[test]
-fn a_keep_whose_history_can_t_be_opened_keeps_nothing() {
+fn a_history_that_can_t_be_opened_doesn_t_stop_the_keep() {
     let (_, config) = setup("history-damaged");
     let data_dir = &config.data_dir;
-    let first = Profile {
-        albums: vec![counted("a", 1, 0)],
-    };
-    profile::keep(&first, data_dir, noon(20_000)).unwrap();
+    profile::keep(
+        &Profile {
+            albums: vec![counted("a", 1, 0)],
+        },
+        data_dir,
+        noon(20_000),
+    )
+    .unwrap();
     // A file that is no database fails at once, where a lock held by another keep fails
     // after SQLite's busy timeout; both are the history failing to open or lock.
     fs::write(data_dir.join("history.sqlite"), "not a database").unwrap();
@@ -451,9 +455,14 @@ fn a_keep_whose_history_can_t_be_opened_keeps_nothing() {
         albums: vec![counted("a", 2, 0)],
     };
     let error = profile::keep(&second, data_dir, noon(20_000)).unwrap_err();
-    assert!(matches!(error, ProfileError::Database(_)), "{error}");
-    assert!(!error.is_kept());
-    assert_eq!(profile::kept(data_dir).unwrap(), Some(first));
+    assert!(matches!(error, ProfileError::History(..)), "{error}");
+    assert!(error.is_kept());
+    assert!(error.to_string().contains("the profile is kept"), "{error}");
+    assert_eq!(profile::kept(data_dir).unwrap(), Some(second));
+    assert_eq!(
+        fs::read_to_string(data_dir.join("history.sqlite")).unwrap(),
+        "not a database"
+    );
 }
 
 /// What keeping a profile costs (ADR 0045's budget: no more than 50 ms over the keep before

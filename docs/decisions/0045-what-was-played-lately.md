@@ -47,6 +47,14 @@ history has to come from the profiles the player already posts.
   asked for, and that profile's rises are lost, since the next keep measures from it. The
   other order would count a profile's rises twice when the swap failed after them, and the
   next keep measured from the old profile again.
+- **A broken history never blocks a profile.** A history that can't be opened or locked (a
+  damaged file, a lock held past the busy timeout) doesn't stop the keep: the profile is kept
+  without the lock, the error says it is kept (`ProfileError::History`, `is_kept`), and that
+  profile's rises are lost. Refusing the keep would stop the library's list, Rediscover and
+  the threads on a file only the lately list reads. A failed sync and a failed history write
+  are reported together. A rise or a day's sum past 9,223,372,036,854,775,807, what SQLite
+  stores as an integer, is refused by the history's write the same way: api.md gives `plays`
+  and `skips` no upper bound, so the profile can't refuse it.
 - **The backup takes it.** It can't be rebuilt from anything the service doesn't own; it is
   the fifth database in `catalog::backup::DATABASES`. A file of another shape is reset as the
   other stores' are, losing only the history (pre-release).

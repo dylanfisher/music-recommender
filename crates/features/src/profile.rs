@@ -254,24 +254,32 @@ pub fn parse(json: &[u8]) -> Result<Profile, Refused> {
 /// its `key`, is added to the history for the UTC day of `now`. A fall, an album new to the
 /// profile and the first profile kept add nothing. The history's write lock is held from
 /// before the kept profile is read until the rises are written, so two keeps at once, in one
-/// process or two, each measure from the other's profile and count no play twice.
+/// process or two, each measure from the other's profile and count no play twice. A history
+/// that can't be opened or locked doesn't stop the keep: the profile is kept, its rises are
+/// lost, and the error says so.
 ///
 /// # Errors
 ///
-/// When the history can't be opened, the kept profile can't be read (one that isn't a
-/// profile counts as none), or the directory can't be listed or a file can't be written or
-/// renamed: nothing is kept then. When only the sync of the directory after the rename, or
-/// the history's write, fails, the profile is kept and the error says so
+/// When the kept profile can't be read (one that isn't a profile counts as none), or the
+/// directory can't be listed or a file can't be written or renamed: nothing is kept then.
+/// When only the sync of the directory after the rename fails, or the history can't be
+/// opened, locked or written, the profile is kept and the error says so
 /// ([`ProfileError::is_kept`]).
 pub fn keep(profile: &Profile, data_dir: &Path, now: SystemTime) -> Result<(), ProfileError> {
     remove_stale(data_dir)?;
-    let mut history = History::open(data_dir).map_err(ProfileError::Database)?;
-    let recording = history.recording().map_err(ProfileError::Database)?;
-    let previous = match kept(data_dir) {
-        Ok(previous) => previous,
-        // A kept file that doesn't parse holds no counts to measure from; this keep replaces it.
-        Err(ProfileError::Unparsed(_)) => None,
-        Err(error) => return Err(error),
+    let mut history = None;
+    let recording = begin(&mut history, data_dir);
+    // Without the history there is nothing to measure for.
+    let previous = if recording.is_ok() {
+        match kept(data_dir) {
+            Ok(previous) => previous,
+            // A kept file that doesn't parse holds no counts to measure from; this keep
+            // replaces it.
+            Err(ProfileError::Unparsed(_)) => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
     };
     let next = data_dir.join(format!(
         "profile.next.{}.{}.json",
@@ -291,8 +299,18 @@ pub fn keep(profile: &Profile, data_dir: &Path, now: SystemTime) -> Result<(), P
         return kept;
     }
     let day = unix_seconds(now).div_euclid(DAY);
-    let recorded = record(recording, previous.as_ref(), profile, day);
+    let recorded =
+        recording.and_then(|recording| record(recording, previous.as_ref(), profile, day));
     with_history(kept, recorded)
+}
+
+/// Opens the history in `data_dir` into `slot` and begins a write on it, which holds its
+/// write lock.
+fn begin<'a>(
+    slot: &'a mut Option<History>,
+    data_dir: &Path,
+) -> Result<Recording<'a>, DatabaseError> {
+    slot.insert(History::open(data_dir)?).recording()
 }
 
 /// What a keep returns when the profile is in place, `kept` being `Ok` or
