@@ -5,8 +5,9 @@ use std::io::{self, BufRead, Read};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
 use std::time::Instant;
 
+use crate::recommendations_page::{self, Place, View};
 use crate::reply::Refusal;
-use crate::{backup, recommendations_page, status};
+use crate::{backup, status};
 
 /// The method every route takes but the pages.
 pub(crate) const METHOD: &str = "POST";
@@ -14,13 +15,27 @@ pub(crate) const METHOD: &str = "POST";
 /// The pages' method, for their paths alone (ADRs 0021 and 0040).
 const PAGE_METHOD: &str = "GET";
 
+/// The pages' paths outside the recommendations', which `recommendations_page` matches.
+const PAGES: [&str; 2] = [status::PATH, backup::PATH];
+
 /// The paths a GET reaches, each matched whole: the status page, the backup settings and
-/// the recommendations' pages.
+/// the recommendations' pages. For the 405's message; a request is matched by `is_page`.
 pub(crate) fn pages() -> impl Iterator<Item = String> {
-    [status::PATH, backup::PATH]
+    PAGES
         .map(str::to_string)
         .into_iter()
         .chain(recommendations_page::paths())
+}
+
+/// Whether a GET of `path` is a page, or the refusal of one below the recommendations'
+/// overview that isn't there: a link to a section the service doesn't have, or no longer
+/// has.
+fn is_page(path: &str) -> Result<bool, Refusal> {
+    match recommendations_page::place(path) {
+        Place::Page(_) => Ok(true),
+        Place::Missing => Err(Refusal::NotFound),
+        Place::Outside => Ok(PAGES.contains(&path)),
+    }
 }
 
 /// The longest request line or header line, in bytes.
@@ -206,11 +221,7 @@ pub(crate) fn read(
     }
     // The path is matched whole, as the routes match theirs: a query string makes another
     // path, which takes POST.
-    let page = method == PAGE_METHOD && pages().any(|page| page == path);
-    if method == PAGE_METHOD && !page && recommendations_page::is_below(&path) {
-        // A link to a section the service doesn't have, or no longer has.
-        return Err(Refusal::NotFound.into());
-    }
+    let page = method == PAGE_METHOD && is_page(&path)?;
     if method != METHOD && !page {
         return Err(Refusal::MethodNotAllowed(allowed(&path)).into());
     }
@@ -270,7 +281,8 @@ pub(crate) fn read(
 fn allowed(path: &str) -> &'static str {
     match path {
         backup::PATH => "GET, POST",
-        _ if pages().any(|page| page == path) => PAGE_METHOD,
+        status::PATH => PAGE_METHOD,
+        _ if View::at(path).is_some() => PAGE_METHOD,
         _ => METHOD,
     }
 }

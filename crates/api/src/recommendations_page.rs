@@ -151,7 +151,10 @@ impl View {
 
     /// The page at `path`, matched whole, if there is one.
     pub(crate) fn at(path: &str) -> Option<Self> {
-        Self::all().find(|view| view.path() == path)
+        match place(path) {
+            Place::Page(view) => Some(view),
+            Place::Missing | Place::Outside => None,
+        }
     }
 
     fn path(self) -> String {
@@ -174,10 +177,34 @@ pub(crate) fn paths() -> impl Iterator<Item = String> {
     View::all().map(View::path)
 }
 
-/// Whether `path` is below the overview's, where a GET of a page that isn't there is a 404.
-pub(crate) fn is_below(path: &str) -> bool {
-    path.strip_prefix(PATH)
-        .is_some_and(|rest| rest.starts_with('/'))
+/// What a path is to the recommendations' pages.
+pub(crate) enum Place {
+    /// One of them.
+    Page(View),
+    /// Below the overview's path but none of them, where a GET is a 404.
+    Missing,
+    /// Not theirs.
+    Outside,
+}
+
+/// What `path` is to the recommendations' pages, matched whole and without allocating, since
+/// every request asks.
+pub(crate) fn place(path: &str) -> Place {
+    let Some(rest) = path.strip_prefix(PATH) else {
+        return Place::Outside;
+    };
+    if rest.is_empty() {
+        return Place::Page(View::Overview);
+    }
+    let Some(segment) = rest.strip_prefix('/') else {
+        return Place::Outside;
+    };
+    Section::ALL
+        .into_iter()
+        .find(|section| section.segment() == segment)
+        .map_or(Place::Missing, |section| {
+            Place::Page(View::Section(section))
+        })
 }
 
 /// Answers a GET of `view` with its page: the albums, or why there is no list, with a 200;
