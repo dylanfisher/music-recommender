@@ -12,8 +12,8 @@
   once the sync has listed its versions), [0032](0032-community-in-the-score.md) (a
   stored score is weighed by the community values; the inputs keep the weight) and
   [0034](0034-rediscover.md) (the profile's `key`, `last_played` and `skips` stay out of
-  the inputs), and by [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by the root of its
-  listens, its plays over its track count, above a floor).
+  the inputs), and by [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by the root
+  of its listens, its plays over its track count, above a floor).
 
 ## Context
 
@@ -81,10 +81,11 @@ catalog of 19.5M releases.
   only when it is rated (`features::seed`). Its listens are `(plays + 10 × loved) / track
   count`; the curve and its values are [ADR 0043](0043-seeds-weighed-by-listens.md)'s. A
   loved track counts as ten plays, and a rating moves the weight from 0.6 times at 1 star
-  to 1.4 times at 5, the prototype's step for its artists. The prototype weighed an artist by `ln(1 + plays) + 0.25 × ln(1 + tracks)`; an
-  album's track count says how long it is, not how much it is liked, so it is no bonus. The
-  owner's albums have no loves or ratings yet, so plays decide until the player sends them;
-  the 10 and the 0.2 are first values for 4f's evaluation to judge.
+  to 1.4 times at 5, the prototype's step for its artists. The prototype weighed an artist
+  by `ln(1 + plays) + 0.25 × ln(1 + tracks)`; an album's track count says how long it is,
+  not how much it is liked, so it is no bonus. The owner's albums have no loves or ratings
+  yet, so plays decide until the player sends them; the 10 and the 0.2 are first values
+  for 4f's evaluation to judge.
 - **A score scales the weights of the seeds in it to a mean of 1,** so with equal weights
   each seed counts 1 and the prototype's counts of albums are its numbers. Unscaled, the
   kinds that grow with the root of the seeds' weight (credits, labels) would gain on the
@@ -166,8 +167,8 @@ greatest `W` over the seeds' artists that are kept as people (see What says litt
 - **What it was computed from:** one `computed` row with the catalog's set and `swapped_at`
   (its `swap` table), and what the score reads from the profile: each album's release id,
   plays, loves, track count (ADR 0043), rating, artist and title, one JSON array an album,
-  sorted, kept as a digest of that text (see Amendments). Also the seeds, the candidates and when the rebuild
-  finished, for the status.
+  sorted, kept as a digest of that text (see Amendments). Also the seeds, the candidates
+  and when the rebuild finished, for the status.
 - **Written as `scores.next.sqlite` and renamed over `scores.sqlite` when complete.** One
   transaction, with no journal and no syncs while it writes, since a write that fails is
   thrown away; the file is synced before the rename and the directory after it. A rebuild

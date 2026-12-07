@@ -34,7 +34,8 @@ commands:
                         only albums by their artists; N rows of each, 50 by default
   evaluate [--seed N]   hide a tenth of the tagged albums, score the list from the rest,
                         and count the hidden ones, and the played of them, in its top
-                        100 and top 500; writes nothing; seed N picks another tenth, 1 by default
+                        100 and top 500; writes nothing; seed N picks another tenth, 1
+                        by default
   sync [--limit N]      fetch community values until done, paused, or N requests
   sync pause            stop every running sync after its reply in flight
   sync resume           clear the pause

@@ -1,8 +1,9 @@
 //! The evaluation (recommendations.md, Lists and evaluation; ADR 0027): a tenth of the tagged
 //! albums hidden by a seed, the whole library's list scored in memory from the rest, and how
 //! near its top the hidden ones come back, all of them and those with listens (ADR 0043), by
-//! the catalog score alone and with the community values weighed in (ADR 0032). A change to a weight is judged by these numbers first. It
-//! writes nothing: the stored list is `rescore`'s.
+//! the catalog score alone and with the community values weighed in (ADR 0032). A change to
+//! a weight is judged by these numbers first. It writes nothing: the stored list is
+//! `rescore`'s.
 //!
 //! The split is by candidate, so the pressings of one master are hidden or kept together; a
 //! master kept through one of its pressings would be the library's, and no list could find

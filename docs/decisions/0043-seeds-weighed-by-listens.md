@@ -76,7 +76,8 @@ candidates; 370 are counted, 147 of them played; the list has 825,574 candidates
 the catalog score's list, before the community values; the played columns count the hidden
 candidates with plays. These runs counted an album as played by its plays alone; `played`
 now reads its listens, so a loved album never played counts too, and a rerun on a library
-with such albums can count more played than the table. Each cell is in the top 100 / in the top 500, median rank.
+with such albums can count more played than the table. Each cell is in the top 100 / in
+the top 500, median rank.
 
 | Weight | All found | All median | Played found | Played median | With values, played | Took |
 |---|---|---|---|---|---|---|

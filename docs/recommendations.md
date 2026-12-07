@@ -202,7 +202,8 @@ signal to the weakest:
 A candidate's score sums its connections, each weighted by how much of the library shares it:
 a producer on 30 of the library's albums counts far more than a label owned once. Each kind is
 a diminishing sum, so many weak connections don't beat one strong one, and each seed counts by
-its listens, its plays and loves over its track count, and its rating. A candidate keeps its strongest connections as its reasons.
+its listens, its plays and loves over its track count, and its rating. A candidate keeps its
+strongest connections as its reasons.
 
 Candidates are masters: the pressings of one master are one candidate, and a release without a
 master is a candidate of its own.

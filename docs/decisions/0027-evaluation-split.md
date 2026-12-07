@@ -127,5 +127,6 @@ clock's, from opening the catalog to the last count.
 - 2026-12-06: the report counts the played hidden candidates, those with an album tagged
   with one of their releases that has listens (a play, or a loved track, which the seed
   weight counts as plays), on a line of their own after each `found` line, `found of the
-  played` and `found of the played with them`, in the same words; a list that follows plays is judged by the albums that are played
+  played` and `found of the played with them`, in the same words; a list that follows
+  plays is judged by the albums that are played
   ([ADR 0043](0043-seeds-weighed-by-listens.md)).
