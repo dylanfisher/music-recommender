@@ -6,7 +6,8 @@
   service reads `key` to tell an album from one profile to the next, and the lately list uses
   Rediscover's 30 days), [0039](0039-backups.md) (the backup takes `history.sqlite`) and
   [0028](0028-recommendations-route.md) (the lately list is kept on disk as the seed lists
-  are, beside them) and [0046](0046-the-recommendations-sub-pages.md) (a Lately section,
+  are, beside them), [0026](0026-catalog-candidates-and-scores.md) (the `computed` row keeps
+  the albums played that the lately list was scored from) and [0046](0046-the-recommendations-sub-pages.md) (a Lately section,
   first).
 
 ## Context
@@ -98,7 +99,10 @@ history has to come from the profiles the player already posts.
   `computed` row, written as `lately.next.sqlite` and renamed in, as a seed list is
   (`seed_list::lately_writer`, `seed_list::open_lately`). Outside `seed-lists/`, since that
   folder's sweep deletes every list whose inputs aren't the library's. It is rebuilt from the
-  history, so the backup leaves it out.
+  history, so the backup leaves it out. Its `computed` row also keeps `played`, the albums
+  played in the 30 days that it was scored from, untagged ones included, so the page says
+  the count of the list it shows without reading the history; the column is empty for every
+  other list of the scores' shape.
 - **Nothing played that is a seed** keeps an empty list (no seeds, no candidates), so its
   inputs are recorded and it isn't scored again until something is played.
 
@@ -142,6 +146,19 @@ The status page's Scores card, and `sync status`, show the history's days and al
   library's, and the cap of 32 would count it.
 - **Scoring it when the page is opened** — rejected: a pass over the catalog takes seconds,
   where the page reads a list kept on disk.
+- **A `seen` table of each album's last counts, in place of reading the kept profile at a
+  keep** — not built: parsing the previous profile is about 5 ms of the keep's added time,
+  within the budget, and a table would be a second copy of what the kept profile holds.
+- **One error for a keep or a rebuild that failed in part** — not built: the partial failures
+  have their own variants, `ProfileError::History` (with the sync's error inside it) and
+  `RescoreError::Lately` (with the library's summary), so the caller gets both what was done
+  (the profile kept, the library's list built) and what failed.
+- **A trait, or a flag, for the reasons' words** — not built: a section passes its rows the
+  function of its words, `reason::words` or `reason::lately_words`
+  (`fn(&Connection) -> String`); a trait would have one method and two implementations.
+- **Reading the history for the page's count of albums played** — replaced by the `played`
+  column: a read per request, and a count that could differ from the list shown when the
+  history had changed since it was scored.
 - **An accessor `Album::listens`** — not added: the lately list divides the rise of the plays,
   not the album's plays, so it doesn't repeat the album's triple; the library's weight and
   `evaluate` remain the only two callers with it.
@@ -162,16 +179,20 @@ The status page's Scores card, and `sync status`, show the history's days and al
 
 - 2026-12-06: **On the page.** A Lately section, first in ADR 0046's `Section::ALL`:
   `/status/recommendations/lately` shows the lately list's first 25 albums, the overview its
-  first 5 with "See all" when there are more, through `List::lately`, which opens
-  `lately.sqlite` with the catalog and the kept profile and counts the albums played in the
-  30 days to when it was scored. Its reasons name what was played, the library's words with
-  "played lately" in place of "you have" (`reason::lately_words`): "by Cora Seed, on 2 albums
-  played lately", "styles played lately: …", "X, an alias of Y (played lately)". When no album
-  was played in those 30 days its card holds one line, "Nothing was played in the last 30
-  days."; when no lately list is kept yet, one line saying it is scored after the next
-  profile. Albums played but none a seed show the card's "No albums." The library list's
-  states (no catalog, no profile, out of date, being scored) are the page's whole, as on the
-  other sections. The page reads the list kept on disk as it is: one scored on an earlier day
-  is shown until the next rebuild. Measured with ADR 0046's budget, 200 of the 4,000 seeds
-  played lately: the Lately page 9 ms (slowest 10 ms), 23,838 bytes, and the overview 42 ms,
-  18,984 bytes, against 200 ms and 300 KB.
+  first 5 with "See all" when there are more. `List::lately` opens `lately.sqlite` from the
+  library's list already opened, with its tagged releases, so both cards read one profile;
+  the count of albums played is the list's `played`. Its reasons name what was played, the
+  library's words with "played lately" in place of "you have" (`reason::lately_words`): "by
+  Cora Seed, on 2 albums played lately", "styles played lately: …", "X, an alias of Y
+  (played lately)", "X, a group Y is in (played lately)". Its card holds one line instead of
+  albums when no album was played in those 30 days ("Nothing was played in the last 30
+  days."), when no lately list is kept or the one kept is damaged or of another shape ("Not
+  scored yet: … is scored with the next rebuild."), and when it can't be read, naming the
+  error; that failure stays on its card, so the overview's other cards show. Albums played
+  but none a seed show the card's "No albums." The library list's states (no catalog, no
+  profile, out of date, being scored) are the page's whole, as on the other sections. The
+  page reads the list kept on disk as it is: one scored on an earlier day is shown until the
+  next rebuild. Measured with ADR 0046's budget, 200 of the 4,000 seeds played lately:
+  the Lately page 8 ms (slowest 14 ms), 23,838 bytes, and the overview 42 ms (slowest
+  44 ms), 18,984 bytes, against 200 ms and 300 KB; the count of albums played no longer reads
+  the history and the profile is parsed once a request.

@@ -116,13 +116,17 @@ The pages have no JavaScript and must work in macOS 12's Safari
   200 ms and 300 KB for each. The one page was 37 ms and 66,815 bytes. Most of the overview's
   and Missing's time is the `missing` walk, which reads far down the generated list to find a
   few albums by the seeds' artists, whether it stops at 5 or 25.
-- Phase 17's lately section lands as one more variant, listed first in `Section::ALL`, and
-  shows on the overview and the sub-tabs with no other change.
+- Phase 17's lately section is one more variant, listed first in `Section::ALL`, which puts
+  it on the overview and the sub-tabs. It also brought what the library's sections don't
+  need: a second list, read only for a page that shows it, its own words for the reasons, and
+  a line in place of albums, with the reason, when it has none to show
+  ([ADR 0045](0045-what-was-played-lately.md)).
 
 ## Amendments
 
 - 2026-12-06: a fourth section, **Lately** (`/status/recommendations/lately`), is first in
   `Section::ALL`: the lately list's first 25 albums on its page and 5 on the overview
   ([ADR 0045](0045-what-was-played-lately.md)). The budget with it, measured as above with 200
-  of the 4,000 seeds played lately: the overview 42 ms and 47 ms, 18,984 bytes; Lately 9 ms
-  and 10 ms, 23,838 bytes; Today 14 ms, Recommended 8 ms and Missing 30 ms as before.
+  of the 4,000 seeds played lately: the overview 42 ms and 44 ms, 18,984 bytes; Lately 8 ms
+  and 14 ms, 23,838 bytes; Today 15 ms, Recommended 9 ms and Missing 32 ms, within the noise
+  of before.

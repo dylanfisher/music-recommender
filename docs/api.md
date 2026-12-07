@@ -112,8 +112,8 @@ each section's page and marks the one open.
 - **Lately** (`/status/recommendations/lately`), listed first: the first 25 albums of the
   lately list, scored from the albums played in the last 30 days, each reason naming what
   was played ("by Cora Seed, on 2 albums played lately"). When nothing was played in those
-  days, or no lately list has been scored yet, its card holds one line that says so, on the
-  overview and on its page.
+  days, no lately list has been scored yet, or it can't be read, its card holds one line that
+  says so, on the overview and on its page; the other cards show as before.
 - **Today** (`/status/recommendations/today`): up to 12 albums drawn for the UTC date from
   the list's first 300, the higher ranks more often, one an artist and two a label. It
   changes within the day only when the list is scored again with other ranks, when a drawn

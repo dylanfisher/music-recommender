@@ -12,8 +12,10 @@
   once the sync has listed its versions), [0032](0032-community-in-the-score.md) (a
   stored score is weighed by the community values; the inputs keep the weight) and
   [0034](0034-rediscover.md) (the profile's `key`, `last_played` and `skips` stay out of
-  the inputs), and by [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by the root
-  of its listens, its plays over its track count, above a floor).
+  the inputs), by [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by the root
+  of its listens, its plays over its track count, above a floor) and by
+  [0045](0045-what-was-played-lately.md) (the `computed` row keeps the albums played that the
+  lately list was scored from).
 
 ## Context
 
@@ -170,7 +172,8 @@ greatest `W` over the seeds' artists that are kept as people (see What says litt
   (its `swap` table), and what the score reads from the profile: each album's release id,
   plays, loves, track count (ADR 0043), rating, artist and title, one JSON array an album,
   sorted, kept as a digest of that text (see Amendments). Also the seeds, the candidates
-  and when the rebuild finished, for the status.
+  and when the rebuild finished, for the status, and for the lately list alone, the albums
+  played it was scored from, `played` (ADR 0045).
 - **Written as `scores.next.sqlite` and renamed over `scores.sqlite` when complete.** One
   transaction, with no journal and no syncs while it writes, since a write that fails is
   thrown away; the file is synced before the rename and the directory after it. A rebuild
