@@ -151,7 +151,11 @@ fn an_untagged_album_played_the_same_day_scores_the_list_again_for_its_artist() 
     keep(&config, &clock, &[more, heard]);
     let lines = run(&config, &clock);
     assert!(lines[0].starts_with("lately: computed"), "{lines:?}");
-    assert_ne!(lately(&config).1.inputs, first.inputs);
+    let (_, computed) = lately(&config);
+    assert_ne!(computed.inputs, first.inputs);
+    // The count of albums played, kept with the list, has the untagged album, which is no
+    // seed.
+    assert_eq!((computed.played, computed.seeds), (Some(2), 1));
 }
 
 #[test]
@@ -179,7 +183,10 @@ fn nothing_played_lately_keeps_an_empty_list() {
     let lines = run(&config, &clock);
     assert!(lines[0].contains("from the 0 albums"), "{lines:?}");
     let (_, computed) = lately(&config);
-    assert_eq!((computed.seeds, computed.candidates), (0, 0));
+    assert_eq!(
+        (computed.played, computed.seeds, computed.candidates),
+        (Some(0), 0, 0)
+    );
 }
 
 #[test]
@@ -194,7 +201,7 @@ fn a_lately_list_that_fails_leaves_the_library_s_list_built_and_said() {
     let RescoreError::Lately { summary, .. } = &error else {
         panic!("{error:?}");
     };
-    assert!(matches!(summary, Summary::Built(_)), "{summary}");
+    assert!(matches!(**summary, Summary::Built(_)), "{summary}");
     assert!(
         error.to_string().starts_with("the lately list failed: "),
         "{error}"

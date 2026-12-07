@@ -106,7 +106,7 @@ pub enum RescoreError {
     /// tries it again (ADR 0045).
     Lately {
         /// What the rebuild did with the library's list.
-        summary: Summary,
+        summary: Box<Summary>,
         /// Why the lately list failed.
         error: Box<RescoreError>,
     },
@@ -244,7 +244,7 @@ pub fn run(
     match lately::rescore(&catalog, &profile, &inputs, clock, data_dir, log) {
         Ok(()) => Ok(summary),
         Err(error) => Err(RescoreError::Lately {
-            summary,
+            summary: Box::new(summary),
             error: Box::new(error),
         }),
     }
@@ -270,7 +270,7 @@ pub(crate) fn compute(
     catalog: &Catalog,
     profile: &Profile,
     seeds: Seeds,
-    scope: Option<&[LibraryAlbum]>,
+    scope: Option<&[&LibraryAlbum]>,
     inputs: &Inputs,
     clock: &dyn Clock,
     data_dir: &Path,
@@ -295,7 +295,7 @@ pub(crate) fn compute(
         let mut writer = create()?;
         let library_artists = Artists::read(profile.albums.iter(), catalog)?;
         let scope = match scope {
-            Some(albums) => &Artists::read(albums.iter(), catalog)?,
+            Some(albums) => &Artists::read(albums.iter().copied(), catalog)?,
             None => &library_artists,
         };
         write(
@@ -856,7 +856,7 @@ mod tests {
     fn a_lately_list_that_failed_logs_the_library_s_summary_and_is_not_retried() {
         let mut log = Vec::new();
         let failed = Err(RescoreError::Lately {
-            summary: Summary::NoCatalog,
+            summary: Box::new(Summary::NoCatalog),
             error: Box::new(RescoreError::Unswapped),
         });
         assert!(reported(&failed, &mut |line| log.push(line.to_string())));

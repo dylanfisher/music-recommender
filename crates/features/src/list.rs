@@ -758,7 +758,7 @@ impl<'a> SeedList<'a> {
             &self.catalog,
             &self.profile,
             seeds,
-            Some(&self.albums),
+            Some(&self.albums.iter().collect::<Vec<_>>()),
             &inputs,
             clock,
             data_dir,

@@ -181,11 +181,14 @@ pub(crate) fn rescore(
         Kept::Failed(error) => return Err(error.into()),
     }
     let seeds = Seeds::read_weighed(weighed, catalog)?;
+    let played_count = played.len() as u64;
     let computed = if seeds.seeds.is_empty() {
-        seed_list::lately_writer(data_dir)?.finish(&inputs, 0, now)?
+        seed_list::lately_writer(data_dir)?
+            .with_played(played_count)
+            .finish(&inputs, 0, now)?
     } else {
         // The missing albums are other albums of the played albums' artists.
-        let albums: Vec<Album> = played.iter().map(|played| played.album.clone()).collect();
+        let albums: Vec<&Album> = played.iter().map(|played| played.album).collect();
         rescore::compute(
             catalog,
             profile,
@@ -194,7 +197,7 @@ pub(crate) fn rescore(
             &inputs,
             clock,
             data_dir,
-            || seed_list::lately_writer(data_dir),
+            || Ok(seed_list::lately_writer(data_dir)?.with_played(played_count)),
         )?
     };
     log(&format!(
