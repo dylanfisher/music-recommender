@@ -76,6 +76,12 @@ history has to come from the profiles the player already posts.
   Its inputs are the library list's with the seeds' release ids and weights folded into the
   profile digest; the weights change with the day, so a rebuild on a new day scores it again,
   and one on the same day with the same plays writes nothing.
+- **A lately list that fails doesn't undo the library's.** The rebuild returns the library's
+  summary inside the error (`RescoreError::Lately`), which counts as built: `serve` logs the
+  summary and the error and doesn't retry, and `profile load` prints the summary and exits
+  non-zero. The lately list kept before stays, and the next rebuild (a profile kept, an
+  import, a start) tries again; a retry loop would repeat a pass over the catalog for a list
+  that fails the same way each time.
 - **Kept in `lately.sqlite` in the data directory,** of the scores' shape with its
   `computed` row, written as `lately.next.sqlite` and renamed in, as a seed list is
   (`seed_list::lately_writer`, `seed_list::open_lately`). Outside `seed-lists/`, since that

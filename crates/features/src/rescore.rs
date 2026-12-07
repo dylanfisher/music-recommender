@@ -101,6 +101,15 @@ pub enum RescoreError {
     Swap(SwapError),
     /// The scores database holds a reason without what its kind needs.
     Reason(&'static str),
+    /// The library's list is as `summary` says, built or current, but the lately list failed
+    /// ([`RescoreError::is_built`]): the lately list kept before stays, and the next rebuild
+    /// tries it again (ADR 0045).
+    Lately {
+        /// What the rebuild did with the library's list.
+        summary: Summary,
+        /// Why the lately list failed.
+        error: Box<RescoreError>,
+    },
 }
 
 impl fmt::Display for RescoreError {
@@ -115,6 +124,7 @@ impl fmt::Display for RescoreError {
             Self::Database(error) => error.fmt(f),
             Self::Swap(error) => error.fmt(f),
             Self::Reason(problem) => write!(f, "the scores hold {problem}"),
+            Self::Lately { error, .. } => write!(f, "the lately list failed: {error}"),
         }
     }
 }
@@ -122,11 +132,13 @@ impl fmt::Display for RescoreError {
 impl std::error::Error for RescoreError {}
 
 impl RescoreError {
-    /// Whether the list was built and is in use despite this error, which a rebuild returns
-    /// when only the sync of the data directory after the rename failed.
+    /// Whether the library's list was built and is in use despite this error, which a
+    /// rebuild returns when only the sync of the data directory after the rename failed, or
+    /// only the lately list after it.
     #[must_use]
     pub fn is_built(&self) -> bool {
         matches!(self, Self::Swap(error) if error.is_swapped())
+            || matches!(self, Self::Lately { .. })
     }
 }
 
@@ -228,9 +240,14 @@ pub fn run(
         Summary::Built(computed)
     };
     // The lately list's seeds change with each profile and each day, so it is checked even
-    // when the library's list is current.
-    lately::rescore(&catalog, &profile, &inputs, clock, data_dir, log)?;
-    Ok(summary)
+    // when the library's list is current. Its failure leaves the library's result standing.
+    match lately::rescore(&catalog, &profile, &inputs, clock, data_dir, log) {
+        Ok(()) => Ok(summary),
+        Err(error) => Err(RescoreError::Lately {
+            summary,
+            error: Box::new(error),
+        }),
+    }
 }
 
 /// The pass over the catalog that scores the candidates for `seeds` and writes them to the
@@ -589,12 +606,19 @@ pub fn serve(
 }
 
 /// Says on `log` what a rebuild did, and whether it counts as done: a failure doesn't, except
-/// the list built with only its directory sync failed, which is logged as an error all the
-/// same but needs no retry.
+/// the list built with only its directory sync failed, or only the lately list after it,
+/// which is logged as an error all the same but needs no retry: a lately list that fails is
+/// tried again by the next rebuild a profile, an import or a start asks for, not by a loop
+/// of passes over the catalog.
 fn reported(result: &Result<Summary, RescoreError>, log: &mut dyn FnMut(&str)) -> bool {
     match result {
         Ok(summary) => {
             log(&summary.to_string());
+            true
+        }
+        Err(error @ RescoreError::Lately { summary, .. }) => {
+            log(&summary.to_string());
+            log(&format!("error: scores: {error}"));
             true
         }
         Err(error) => {
@@ -808,7 +832,7 @@ mod tests {
 
     use catalog::swap::SwapError;
 
-    use super::{Requests, RescoreError, lock, reported, serve_with};
+    use super::{Requests, RescoreError, Summary, lock, reported, serve_with};
     use crate::clock::Clock;
     use crate::fetch::RETRY_AFTER_FAILURE;
 
@@ -826,6 +850,22 @@ mod tests {
         // Any other failure is retried.
         let failed = Err(RescoreError::Unswapped);
         assert!(!reported(&failed, &mut |_| {}));
+    }
+
+    #[test]
+    fn a_lately_list_that_failed_logs_the_library_s_summary_and_is_not_retried() {
+        let mut log = Vec::new();
+        let failed = Err(RescoreError::Lately {
+            summary: Summary::NoCatalog,
+            error: Box::new(RescoreError::Unswapped),
+        });
+        assert!(reported(&failed, &mut |line| log.push(line.to_string())));
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert_eq!(log[0], Summary::NoCatalog.to_string());
+        assert!(
+            log[1].starts_with("error: scores: the lately list failed: "),
+            "{log:?}"
+        );
     }
 
     #[test]

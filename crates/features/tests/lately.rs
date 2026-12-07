@@ -22,7 +22,7 @@ use config::Config;
 use features::clock::Clock;
 use features::list::{List, Of};
 use features::profile::{self, Album, Profile};
-use features::rescore;
+use features::rescore::{self, RescoreError, Summary};
 
 /// The fixture catalog in a fresh data directory named for the test.
 fn config(test: &str) -> Config {
@@ -154,6 +154,26 @@ fn nothing_played_lately_keeps_an_empty_list() {
     assert!(lines[0].contains("from the 0 albums"), "{lines:?}");
     let (_, computed) = lately(&config);
     assert_eq!((computed.seeds, computed.candidates), (0, 0));
+}
+
+#[test]
+fn a_lately_list_that_fails_leaves_the_library_s_list_built_and_said() {
+    let config = config("fails");
+    let clock = FakeClock::new();
+    keep(&config, &clock, &[tagged(2001, 3), tagged(1003, 0)]);
+    // A folder where the lately list's file is written.
+    std::fs::create_dir(config.data_dir.join("lately.next.sqlite")).unwrap();
+    let error = rescore::run(&config, &clock, &mut |_| {}).unwrap_err();
+    assert!(error.is_built(), "{error}");
+    let RescoreError::Lately { summary, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert!(matches!(summary, Summary::Built(_)), "{summary}");
+    assert!(
+        error.to_string().starts_with("the lately list failed: "),
+        "{error}"
+    );
+    assert!(catalog_support::stored(&config.data_dir, 1).is_some());
 }
 
 /// The lately list's budget (ADR 0045): under 30 s on 1M generated releases with 200 albums

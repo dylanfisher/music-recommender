@@ -312,18 +312,22 @@ fn after_swap(
 }
 
 /// Rebuilds the scores and says what came of it. A list built with only the sync of the data
-/// directory failed is reported as built, and the command still fails.
+/// directory failed is reported as built, and one whose lately list failed by its summary;
+/// the command still fails.
 fn rebuild(config: &Config, clock: &SystemClock, log: &mut dyn FnMut(&str)) -> Result<(), String> {
     match rescore::run(config, clock, log) {
         Ok(scored) => {
             println!("{scored}");
             Ok(())
         }
-        Err(error) if error.is_built() => {
-            println!("scores: the new list is built and in use");
+        Err(error) => {
+            match &error {
+                rescore::RescoreError::Lately { summary, .. } => println!("{summary}"),
+                _ if error.is_built() => println!("scores: the new list is built and in use"),
+                _ => {}
+            }
             Err(error.to_string())
         }
-        Err(error) => Err(error.to_string()),
     }
 }
 
