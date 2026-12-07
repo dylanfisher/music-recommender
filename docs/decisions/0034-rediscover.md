@@ -3,7 +3,9 @@
 - **Date:** 2026-11-12
 - **Status:** accepted. Amends [0025](0025-kept-profile-and-library-matching.md) (each album
   of the profile has a `key`, `last_played` and `skips`) and
-  [0026](0026-catalog-candidates-and-scores.md) (they stay out of the scores' inputs).
+  [0026](0026-catalog-candidates-and-scores.md) (they stay out of the scores' inputs);
+  amended by [0045](0045-what-was-played-lately.md) (the service reads `key` to tell an album
+  from one profile to the next, and the lately list uses `RECENT_DAYS`).
 
 ## Context
 
@@ -198,3 +200,10 @@ library (`between`). An untagged album, or one whose release the catalog lacks, 
   point reads, and the not-now marks; the generated budget's 17 ms include both.
 - The first request after a restart, an import or a new tag reads the seeds again: 0.36 s
   on the generated set.
+
+## Amendments
+
+- 2026-12-06: `key` is no longer read by Rediscover alone: each keep compares an album's
+  plays and skips with the same `key`'s in the profile kept before, for the history of plays,
+  and the lately list takes its 30 days from `RECENT_DAYS`, and its fallback from
+  `last_played` ([ADR 0045](0045-what-was-played-lately.md)). Neither changes Rediscover.

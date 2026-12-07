@@ -1,7 +1,8 @@
 # 0039. Backups: the databases that can't be rebuilt, gzipped to a folder in sets
 
 - **Date:** 2026-12-05
-- **Status:** accepted
+- **Status:** accepted; amended by [0045](0045-what-was-played-lately.md) (a set also holds
+  `history.sqlite`, the history of plays)
 
 ## Context
 
@@ -51,12 +52,13 @@ in [ADR 0040](0040-status-page-forms.md).
 - **What a set holds.** A gzip of each database in the data directory that can't be rebuilt:
   `community.sqlite` (the fetched replies), `downloads.sqlite` (the jobs and the ledger of
   paths the service may delete, ADR 0011), `feedback.sqlite` and `rediscover.sqlite` (the
-  owner's marks), each as `<name>.gz`. The names are the stores' own constants. A database
+  owner's marks), and `history.sqlite` (the history of plays, ADR 0045), each as
+  `<name>.gz`. The names are the stores' own constants. A database
   that doesn't exist has never been used and is skipped; a backup with none at all fails
   rather than write an empty set.
-- **What it doesn't.** The catalog (rebuilt from the dumps on the NAS), the scores and the
-  seed lists (computed from the catalog and the profile), and the kept profile (the player
-  posts it again). Each is rebuilt by the service from something it doesn't own, and the
+- **What it doesn't.** The catalog (rebuilt from the dumps on the NAS), the scores, the seed
+  lists and the lately list (computed from the catalog, the profile and the history), and
+  the kept profile (the player posts it again). Each is rebuilt by the service from something it doesn't own, and the
   catalog alone is tens of GB.
 - **The copy.** Each database is copied with SQLite's `VACUUM INTO` from a read-only
   connection: one read transaction, so the copy is consistent while `serve` writes in WAL,
@@ -124,7 +126,7 @@ in [ADR 0040](0040-status-page-forms.md).
 - **Hold the open lock for the whole copy** — rejected: a store's `open` waits 5 s for it, so
   the sync and the API would fail for the minutes the copy of a 10 GB file takes.
 - **Back up the whole data directory** — rejected: the catalog is tens of GB and rebuilt each
-  month from the dumps; the four databases are what can't be fetched or computed again.
+  month from the dumps; the five databases are what can't be fetched or computed again.
 - **Keep the last success in a file** — rejected: the folder is the truth, and a file could
   say a set exists after someone deleted it.
 - **Create `dir` when missing** — rejected: see "The folder must exist".
@@ -142,3 +144,8 @@ in [ADR 0040](0040-status-page-forms.md).
   (ADR 0040) anyone on the LAN can point it at another folder.
 - A set gunzips to SQLite files in the shape the service had when it wrote them. Pre-release,
   a restored file of an older shape is reset when a store opens it, as any such file is.
+
+## Amendments
+
+- 2026-12-06: a set also holds `history.sqlite`, each album's rise in plays by day, which
+  nothing else can rebuild ([ADR 0045](0045-what-was-played-lately.md)).

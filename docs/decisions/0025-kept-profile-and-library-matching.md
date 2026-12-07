@@ -5,7 +5,8 @@
   service now keeps the profile it accepts); amended by
   [0026](0026-catalog-candidates-and-scores.md) (the library is built with the catalog, for
   the tagged releases' masters) and [0034](0034-rediscover.md) (each album has a `key`,
-  `last_played` and `skips`).
+  `last_played` and `skips`) and [0045](0045-what-was-played-lately.md) (a keep adds each
+  album's rise in plays and skips to the history of plays).
 
 ## Context
 
@@ -144,3 +145,7 @@ barcodes, catalog numbers or name matching to a release, which are the player's 
   naming the field and the album's position, as any other. Only Rediscover reads them
   ([ADR 0034](0034-rediscover.md)); the kept file holds them like every other field, so a
   file kept before them doesn't parse and the next profile replaces it.
+- 2026-12-06: `keep` takes the time, and adds what each album's plays and skips rose by
+  since the profile kept before, told apart by `key`, to `history.sqlite` on that UTC day,
+  holding the history's write lock from before the kept profile is read; a history write
+  that fails after the swap leaves the profile kept ([ADR 0045](0045-what-was-played-lately.md)).

@@ -5,7 +5,9 @@
   candidate keeps what its row shows and the filters read; seed lists are kept on disk) and
   [0024](0024-profile-community-and-feedback-routes.md) (the lists leave out the feedback's
   marks, read as each page is); amended by [0033](0033-sort-by-a-community-value.md) (a page
-  of albums can be sorted by a community value among the first 300 by score).
+  of albums can be sorted by a community value among the first 300 by score) and
+  [0045](0045-what-was-played-lately.md) (the lately list is kept the same way, in
+  `lately.sqlite` outside `seed-lists/`).
 
 ## Context
 
@@ -213,3 +215,7 @@ through `List` and no other code.
   keep it for it.
 - 2026-11-11: a request that filters by `label_ids` has no cap of 3 albums to a label; the cap
   of 3 to an artist still holds. `recommend` has no label filter, so it is unchanged.
+- 2026-12-06: the lately list, scored on the rebuild's thread from the albums played in the
+  last 30 days, is kept as a seed list is, of the scores' shape with its `computed` row, in
+  `lately.sqlite` in the data directory; outside `seed-lists/`, whose sweep goes by the
+  library's inputs ([ADR 0045](0045-what-was-played-lately.md)).

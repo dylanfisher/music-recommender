@@ -225,6 +225,14 @@ master is a candidate of its own.
 The lists: the whole library, a seed album or artist, missing albums of library artists, and
 the best rated in the library's styles. A list caps how many albums one artist or label takes.
 
+**The lately list** (phase 17) follows what is played now. A profile holds plays to date, so
+each profile kept adds what each album's plays and skips rose by since the one before, by
+day, to a history of plays the service keeps and backs up. The list is a seed list of the
+albums played in the last 30 days, each weighed by its listens in them, a newer day counting
+more, and an album last played in those days with no recorded rise counting one listen. It is
+scored on the rebuild's thread and kept on disk
+([ADR 0045](decisions/0045-what-was-played-lately.md)).
+
 The weights are judged first by a held-out test: a tenth of the tagged albums are hidden, the
 lists are scored from the rest, and the test counts how many hidden albums come back near the
 top. The owner then judges the lists themselves at phase 4's and 6's checkpoints.
@@ -349,7 +357,7 @@ CSS ([ADR 0041](decisions/0041-the-pages-look.md)):
 - **Dumps and import** (phase 3): the newest dump set on the NAS, a download in progress, each
   dump's records imported against its total, and when the catalog was last swapped in.
 - **Catalog connections** (phase 4): candidates and masters scored, when, and the latest
-  `evaluate` numbers.
+  `evaluate` numbers; the days and albums in the history of plays (phase 17).
 - **Candidate scrape** (phase 6), in the community sync's section: the list requests' counts,
   the requests waiting in each tier, the next 10 the sync sends with their tier and priority,
   and the last 10 fetched with their title, rating and owners, each linked to Discogs.

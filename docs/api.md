@@ -73,7 +73,8 @@ route are with the route. Only these are other statuses, each with the same `ok:
 `GET /status` is an HTML page for the owner's browser, not for the player
 ([ADR 0021](decisions/0021-status-page-get-and-basic-sign-in.md)). It shows what `sync status`
 prints and reloads itself every 30 s: the community sync, the dumps, a Scores section, which
-holds the same two facts as the `scores:` and `scores rebuilding:` lines of `sync status`, and
+holds the same three facts as the `scores:`, `scores rebuilding:` and `history of plays:`
+lines of `sync status` (the last the days and albums in the history, ADR 0045), and
 a Backups section with the backup lines ([ADR 0039](decisions/0039-backups.md)), a link to
 the settings page and a "Back up now" button. `GET /status`, `GET /status/backup`,
 `GET /status/recommendations` and its sections' pages, `/status/recommendations/today`,
@@ -181,7 +182,7 @@ drops stays queued ([ADR 0025](decisions/0025-kept-profile-and-library-matching.
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `albums` | array | yes | Every album in the library, possibly none. |
-| `key` | string | yes | The player's own name for the album, 1 to 64 characters, unique in the profile. The service never reads it; [`/v1/rediscover`](#post-v1rediscover) gives it back, so the player can find the album. |
+| `key` | string | yes | The player's own name for the album, 1 to 64 characters, unique in the profile. [`/v1/rediscover`](#post-v1rediscover) gives it back, so the player can find the album, and the service tells an album from one profile to the next by it ([ADR 0045](decisions/0045-what-was-played-lately.md)), so it should stay the same for an album. |
 | `artist` | string | yes | The album artist. |
 | `title` | string | yes | The album title. |
 | `track_count` | integer | yes | The number of tracks. |
@@ -229,8 +230,12 @@ A body over 32 MB is a 400 `too_large`.
 A profile kept asks the service to score the library again. The rebuild runs on a thread of
 its own, which the reply doesn't wait for, and writes a new list only when the catalog or what
 the score reads from the profile changed (the albums' release ids, plays, loves, track counts,
-ratings, artists and titles). `key`, `last_played` and `skips` are read only by
-[Rediscover](#rediscover), so a profile that changes only them rebuilds nothing. The reply's shape doesn't change with it ([ADR 0026](decisions/0026-catalog-candidates-and-scores.md), The rebuild).
+ratings, artists and titles). `key`, `last_played` and `skips` are read by
+[Rediscover](#rediscover) and the lately list, not the library's list, so a profile that
+changes only them rebuilds nothing of it. Each profile kept also adds what each album's
+`plays` and `skips` rose by since the profile before, matched by `key`, to the service's
+history of plays, from which the lately list is scored on the same thread
+([ADR 0045](decisions/0045-what-was-played-lately.md)). The reply's shape doesn't change with it ([ADR 0026](decisions/0026-catalog-candidates-and-scores.md), The rebuild).
 
 ## Community values
 
