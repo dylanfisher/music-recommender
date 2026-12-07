@@ -1,6 +1,7 @@
 //! Replies: a status, a body (JSON, or the status page's HTML) and the headers every reply
 //! carries.
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde_json::{Map, Value, json};
@@ -40,23 +41,22 @@ pub(crate) enum Refusal {
     Internal(String),
 }
 
+/// A header's name and its value, which is computed for a redirect to a page.
+pub(crate) type Header = (&'static str, Cow<'static, str>);
+
 /// A reply ready to write.
 pub(crate) struct Reply {
     status: u16,
     content_type: &'static str,
-    headers: Vec<(&'static str, &'static str)>,
+    headers: Vec<Header>,
     body: String,
 }
 
 impl Reply {
     /// An HTML page with `status` and `headers`, for a browser. It is never cached: the
     /// page shows the service's state now, and a browser may otherwise show a stored copy.
-    pub(crate) fn html(
-        status: u16,
-        mut headers: Vec<(&'static str, &'static str)>,
-        body: String,
-    ) -> Self {
-        headers.push(("Cache-Control", "no-store"));
+    pub(crate) fn html(status: u16, mut headers: Vec<Header>, body: String) -> Self {
+        headers.push(("Cache-Control", "no-store".into()));
         Self {
             status,
             content_type: HTML,
@@ -66,7 +66,7 @@ impl Reply {
     }
 
     /// A JSON reply with `status` and `headers`.
-    fn json(status: u16, headers: Vec<(&'static str, &'static str)>, body: &Value) -> Self {
+    fn json(status: u16, headers: Vec<Header>, body: &Value) -> Self {
         Self {
             status,
             content_type: JSON,
@@ -126,7 +126,7 @@ impl From<Refusal> for Reply {
                 401,
                 "unauthorized",
                 "send the player token as `Authorization: Bearer <token>`".to_string(),
-                vec![(WWW_AUTHENTICATE, "Bearer")],
+                vec![(WWW_AUTHENTICATE, "Bearer".into())],
             ),
             Refusal::NotFound => (404, "not_found", "no such route".to_string(), vec![]),
             Refusal::UnknownArtist(message) => (404, "unknown_artist", message, vec![]),
@@ -138,7 +138,7 @@ impl From<Refusal> for Reply {
                     "every route takes {METHOD} but the pages, GET {}",
                     pages().collect::<Vec<_>>().join(", GET ")
                 ),
-                vec![("Allow", allow)],
+                vec![("Allow", allow.into())],
             ),
             Refusal::Timeout => (
                 408,

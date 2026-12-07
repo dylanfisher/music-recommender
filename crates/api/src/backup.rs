@@ -243,7 +243,7 @@ fn see_other(location: &'static str) -> Reply {
     let html = format!("<p><a href=\"{location}\">Continue</a></p>\n");
     Reply::html(
         303,
-        vec![("Location", location)],
+        vec![("Location", location.into())],
         page::document(Tab::Backups, &html),
     )
 }
