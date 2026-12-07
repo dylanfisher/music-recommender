@@ -6,6 +6,7 @@
   is no longer the only GET, nor read-only) and
   [0031](0031-status-page-without-sign-in.md) (what can be done without a sign-in); amended
   by [0044](0044-the-recommendations-page.md) (a third GET path, `/status/recommendations`)
+  and [0046](0046-the-recommendations-sub-pages.md) (three more, its sections' pages)
 
 ## Context
 

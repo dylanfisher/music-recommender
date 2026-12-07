@@ -1,0 +1,96 @@
+# 0046. The recommendations page's sub-pages, and links out in a new tab
+
+- **Date:** 2026-12-06
+- **Status:** accepted; amends [0044](0044-the-recommendations-page.md) (the one page becomes
+  an overview and a page for each section, and a GET below it that isn't a section is a 404),
+  [0041](0041-the-pages-look.md) (a second row of tabs, and the Discogs links open in a
+  new tab), and [0021](0021-status-page-get-and-basic-sign-in.md) and
+  [0040](0040-status-page-forms.md) (three more GET paths)
+
+## Context
+
+Phase 16 put the library's recommendations on one page, `/status/recommendations`
+([ADR 0044](0044-the-recommendations-page.md)): the day's 12, the list's first 100 and the
+first 25 missing albums, one card each, about 137 rows. The owner (2026-12-06):
+"recommendations need a sub navigation so that recomenddations is an overview, and today,
+recomended, missing, etc. are sub-tabs/pages otherwise its too long. make all links open in
+a new tab." Phase 17 adds a list of what was played lately as another section, listed first.
+The pages have no JavaScript and must work in macOS 12's Safari
+([ADR 0041](0041-the-pages-look.md)).
+
+## Decision
+
+- **An overview and a page for each section.** `GET /status/recommendations` shows each
+  section's first 5 albums (`HEAD`) in its card, with a "See all" button to the section's
+  page in the card's header. Each section's page shows the section whole, as the one page
+  did: `/status/recommendations/today` the day's up to 12, `/recommended` the list's first
+  100, `/missing` the first 25 missing albums. The cards keep their descriptions, rows and
+  Discogs links. The Recommended card's id is `recommended` (it was `list`), so a card's id
+  and its page's path are the same word.
+- **A second row of tabs.** Under the pages' tabs, a row of links names Overview and each
+  section, in that order, and marks the page open with `aria-current="page"`, as the tabs
+  do. The Recommendations tab stays marked on all four pages. It is written by
+  `page::sub_tabs`, so another tab with pages of its own can use it. Its look is shadcn's
+  "line" tabs: muted names on a bottom border, the open one in the foreground color over a
+  2 px line, wrapping onto a second line on a narrow screen.
+- **The sections are listed once.** `recommendations_page::Section` is an enum whose arms
+  give each section's path segment, title, description, count on its page and how its
+  albums are read; `Section::ALL` gives their order. The sub-tabs, the route, the paths a GET
+  reaches (`request::pages`), the 405's message and the overview all walk it. A new section,
+  such as phase 17's lately list, is a variant, its place in `ALL` and its arms.
+- **Each page reads what it shows.** A section's page reads its own albums: Today the pool of
+  300 it draws from, Recommended its 100, Missing the `missing` walk up to 25. The overview
+  reads the pool for the draw, the list's first 5 and the first 5 missing albums. The
+  community values are read once a page, for the albums it shows.
+- **The states hold on every page.** No catalog, no profile, no list, a list out of date or
+  being scored are the same card on each of the four pages, and a list that can't be read
+  is the same 500, each under the sub-tabs, so the owner can still move between them.
+- **Paths.** The four paths are matched whole and take only GET, as ADR 0044 had it for the
+  one: another method is the 405 with `Allow: GET`, a body the 400, a POST a POST like any
+  other. A GET of any other path below `/status/recommendations/` (`/status/recommendations/`,
+  `/x`, `/today/`, `/today?x`, `/Today`) is the JSON 404 `not_found` that an unknown route
+  gets, before the bearer is asked for: the path is a page that isn't there, not a wrong
+  method. `/status/recommendations?x` stays the 405 any other GET is.
+- **Links out open in a new tab.** Every link that leaves the service is a link to Discogs,
+  written by `page::discogs_link`, on the recommendations pages and in the status page's
+  scrape rows. It carries `target="_blank" rel="noopener"`, so following an album leaves the
+  page where it was. The pages' own links, the tabs, the sub-tabs, "See all", the backup
+  buttons and the forms, stay in the tab.
+
+## Alternatives considered
+
+- **Anchors on one page** (`#today`, `#missing`) — rejected: the page stays as long, which is
+  what the owner asked to fix.
+- **The overview showing only links, with no albums** — rejected: the owner asked for an
+  overview, and 5 albums each say what a section holds before it is opened.
+- **A table of sections** (segment, title, a function) instead of an enum — rejected: each
+  section reads and describes itself differently, and an enum's `match` makes the compiler
+  name every place a new section has to fill in.
+- **The overview reusing the pool for Recommended's first 5** — rejected: the read of 5 from
+  the top of the stored list is cheap, and each section reading for itself keeps a new
+  section from having to know about the others' reads.
+- **A sub-page's 404 as an HTML page** — rejected: every other refusal of a page's path, the
+  405 and the 400, is JSON, and the 404 is the one the routes already send.
+- **The 405 for an unknown sub-page**, as before — rejected: the plan asks for the 404, and
+  a link to a section that was renamed or removed is a missing page.
+- **Pill tabs for the second row too** — rejected: two rows of the same pills read as one
+  control; a line row reads as the open tab's contents.
+- **New tab for the pages' own links** — rejected: moving between the service's pages in one
+  browser tab is what the tabs are for; only leaving the service keeps the page behind.
+
+## Consequences
+
+- The overview and each page are short. A link to a section, bookmarked or shared on the LAN,
+  opens that section.
+- The 405's message lists six GET paths now. It is a message for a person, not a code the
+  player branches on.
+- Measured on ADR 0022's generated 1M set scored from 4,000 seeds on mbp2021, release build
+  under `nice` (`budget_of_the_page_on_1m_generated_releases` in
+  `crates/api/tests/recommendations_page.rs`), 20 GETs each, the median and the slowest:
+  the overview 40 ms and 44 ms, 16,067 bytes; Today 14 ms and 14 ms, 16,315 bytes;
+  Recommended 8 ms and 9 ms, 63,983 bytes; Missing 31 ms and 32 ms, 9,740 bytes. The budget is
+  200 ms and 300 KB for each. The one page was 37 ms and 66,815 bytes. Most of the overview's
+  and Missing's time is the `missing` walk, which reads far down the generated list to find a
+  few albums by the seeds' artists, whether it stops at 5 or 25.
+- Phase 17's lately section lands as one more variant, listed first in `Section::ALL`, and
+  shows on the overview and the sub-tabs with no other change.

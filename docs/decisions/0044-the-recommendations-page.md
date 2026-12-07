@@ -4,7 +4,9 @@
 - **Status:** accepted; amends [0021](0021-status-page-get-and-basic-sign-in.md) and
   [0040](0040-status-page-forms.md) (a third GET path, `GET /status/recommendations`),
   [0031](0031-status-page-without-sign-in.md) (what anyone on the LAN can read) and
-  [0041](0041-the-pages-look.md) (a third tab)
+  [0041](0041-the-pages-look.md) (a third tab); amended by
+  [0046](0046-the-recommendations-sub-pages.md) (an overview and a page for each card, and a
+  GET below the path that isn't a card's page is a 404)
 
 ## Context
 

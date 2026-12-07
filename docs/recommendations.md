@@ -364,12 +364,16 @@ The numbers come from the same status the `sync status` command prints and the p
 status route returns, so the three never disagree.
 
 A third tab, **Recommendations** (`/status/recommendations`, phase 16), shows the library's
-list with no choice to make: a **Today** card of up to 12 albums drawn for the day from the
-list's first 300, favoring the higher places, one an artist and two a label; the list's first
-100 albums; and the first 25 missing albums of the library's artists. Each row links to the
-album's master or release on Discogs, with its year, artists, label, styles, rating, have and
-want and its reasons. It reads the stored list through the route's own function and changes
-nothing ([ADR 0044](decisions/0044-the-recommendations-page.md)).
+list with no choice to make. It is an overview of each section's first 5 albums, and a second
+row of tabs leads to each section's page (phase 18): **Today**
+(`/status/recommendations/today`), up to 12 albums drawn for the day from the list's first
+300, favoring the higher places, one an artist and two a label; **Recommended**
+(`/recommended`), the list's first 100 albums; and **Missing** (`/missing`), the first 25
+missing albums of the library's artists. Each row links to the album's master or release on
+Discogs, in a new tab, with its year, artists, label, styles, rating, have and want and its
+reasons. The pages read the stored list through the route's own function and change nothing
+([ADR 0044](decisions/0044-the-recommendations-page.md),
+[ADR 0046](decisions/0046-the-recommendations-sub-pages.md)).
 
 Its own AGENTS.md, conventions, tests and performance budgets live in its repo. The storage
 engine is SQLite ([ADR 0002](decisions/0002-sqlite-catalog-similarity-in-memory.md)).
