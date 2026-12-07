@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use primitives::date::Utc;
+use primitives::hash::fraction;
 
 use crate::clock::unix_seconds;
 use crate::evaluate::place;
-use crate::rediscover::fraction;
 use crate::rescore::Listed;
 use crate::score::VARIOUS;
 use crate::sort;

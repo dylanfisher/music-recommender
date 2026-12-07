@@ -16,6 +16,7 @@ use catalog::not_now::NotNow;
 use catalog::score::digest;
 use config::Config;
 use primitives::fold;
+use primitives::hash::fraction;
 
 use crate::clock::{Clock, unix_seconds};
 use crate::community::{self, ReadError};
@@ -758,14 +759,6 @@ pub(crate) fn pick(
 /// unrelated for another day.
 fn uniform(day: &Day, id: Id) -> f64 {
     fraction(hash(&format!("{}\n{id}", day.as_str())))
-}
-
-/// A number from 0 to 1, both left out, from the top 52 bits of `bits`.
-pub(crate) fn fraction(bits: u64) -> f64 {
-    // The top 52 bits, plus a half, over 2^52: exact in an f64, and never 0 or 1.
-    #[expect(clippy::cast_precision_loss, reason = "52 bits fit an f64 exactly")]
-    let top = (bits >> 12) as f64;
-    (top + 0.5) / 4_503_599_627_370_496.0
 }
 
 /// The first 64 bits of `text`'s [`digest`], stable across builds.

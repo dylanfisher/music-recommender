@@ -19,6 +19,7 @@ use catalog::community::Community;
 use catalog::discogs::{Catalog, CatalogError, Reading};
 use catalog::error::DatabaseError;
 use config::Config;
+use primitives::hash::mix;
 
 use crate::candidate::Candidate;
 use crate::clock::Clock;
@@ -456,16 +457,6 @@ fn ranks_in(list: impl Iterator<Item = Candidate>) -> HashMap<Candidate, usize> 
 pub(crate) fn place(seed: u64, candidate: Candidate) -> u64 {
     let (kind, id) = score::order(candidate);
     mix(mix(seed) ^ mix(id.wrapping_mul(2) | u64::from(kind)))
-}
-
-/// `SplitMix64`'s finalizer: every bit of the result depends on every bit of `z`. Written
-/// here, a few lines, rather than taken from a crate; std's hashers may change between
-/// releases, and a split has to stay the same.
-fn mix(z: u64) -> u64 {
-    let z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 #[cfg(test)]
