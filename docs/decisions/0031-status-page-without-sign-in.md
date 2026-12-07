@@ -3,7 +3,8 @@
 - **Date:** 2026-11-11
 - **Status:** accepted; amends [0021](0021-status-page-get-and-basic-sign-in.md) (drops its
   HTTP Basic sign-in); amended by [0040](0040-status-page-forms.md) (without a sign-in, the
-  backup settings can be changed and a backup started)
+  backup settings can be changed and a backup started) and
+  [0044](0044-the-recommendations-page.md) (the library's recommendations can be read too)
 
 ## Context
 

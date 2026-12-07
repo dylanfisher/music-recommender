@@ -29,8 +29,8 @@ port; there is no Bonjour yet.
   closes after it. No keep-alive, no chunked bodies either way.
 - **POST only**, to every route, with a JSON object as the body (`{}` when a route takes
   nothing) and exactly one `Content-Length`. `Transfer-Encoding` is refused. The
-  exceptions are the owner's [status page](#status-page) and its backup settings page and
-  forms, which the player doesn't use.
+  exceptions are the owner's [status page](#status-page), its backup settings page and
+  forms, and its recommendations page, which the player doesn't use.
 - **The token:** `Authorization: Bearer <player_token>` on every request, checked before the
   route, but for the status page's GETs and forms.
 - **Caps:** a request line or header line of 8 KB, 64 headers, a body of 256 KB, and 10 s for
@@ -51,7 +51,7 @@ route are with the route. Only these are other statuses, each with the same `ok:
 | 404 | `not_found` | No route at the path. Query strings aren't read: `/v1/ping?x` is a 404. |
 | 400 | `various_artists` | For `POST /v1/recommendations`'s `discography`: `artist_id` is 194, Various Artists, which has no discography. Refused before the catalog is read. |
 | 404 | `unknown_artist` | For `POST /v1/recommendations`'s `discography`: the catalog has no artist with `artist_id`. |
-| 405 | `method_not_allowed` | A method the path doesn't take: anything but POST, but for `GET /status` and `GET /status/backup`. Comes with `Allow: POST`, `Allow: GET` for the path `/status`, or `Allow: GET, POST` for `/status/backup`. |
+| 405 | `method_not_allowed` | A method the path doesn't take: anything but POST, but for `GET /status`, `GET /status/backup` and `GET /status/recommendations`. Comes with `Allow: POST`, `Allow: GET` for the paths `/status` and `/status/recommendations`, or `Allow: GET, POST` for `/status/backup`. |
 | 408 | `timeout` | The whole request didn't arrive within 10 s. |
 | 500 | `internal` | The service couldn't read or write its database, or failed answering the request. `message` says what failed. |
 | 503 | `busy` | 16 connections are already open, or, for `POST /v1/recommendations`, 4 requests are already computing or waiting for a seed list. Try again. |
@@ -75,9 +75,10 @@ route are with the route. Only these are other statuses, each with the same `ok:
 prints and reloads itself every 30 s: the community sync, the dumps, a Scores section, which
 holds the same two facts as the `scores:` and `scores rebuilding:` lines of `sync status`, and
 a Backups section with the backup lines ([ADR 0039](decisions/0039-backups.md)), a link to
-the settings page and a "Back up now" button. `GET /status` and `GET /status/backup` are the
-only GETs: the paths are matched whole, so `/status?x`, `/status/backup/` and any other GET
-are the 405 above, and `POST /status` is a POST like any other.
+the settings page and a "Back up now" button. `GET /status`, `GET /status/backup` and
+`GET /status/recommendations` are the only GETs: the paths are matched whole, so `/status?x`,
+`/status/backup/`, `/status/recommendations/` and any other GET are the 405 above, and
+`POST /status` and `POST /status/recommendations` are POSTs like any other.
 
 - **Sign-in:** none ([ADR 0031](decisions/0031-status-page-without-sign-in.md)). Any
   `Authorization` header is ignored, and the page is never a `401`.
@@ -85,6 +86,23 @@ are the 405 above, and `POST /status` is a POST like any other.
   page with a 200, and the error with a 500 when the status can't be read. A GET with a body is the JSON `400 bad_request` above: `Content-Length: 0` is
   accepted, any other length and `Transfer-Encoding` are refused. Any other method on
   `/status` (`HEAD`, `PUT`) is a 405 with `Allow: GET`.
+
+**`GET /status/recommendations`** is the owner's recommendations page
+([ADR 0044](decisions/0044-the-recommendations-page.md)), a tab beside the status page, with
+its sign-in, replies and refusals: no sign-in, HTML with `Cache-Control: no-store`, no body,
+any other method a 405 with `Allow: GET`. It reads the whole library's stored list as
+[`POST /v1/recommendations`](#post-v1recommendations) does and changes nothing; it has no
+form and doesn't reload itself.
+
+- **Today:** up to 12 albums drawn for the UTC date from the list's first 300, the higher places
+  more often, one an artist and two a label; the same all day.
+- **Recommended:** the list's first 100 albums. **Missing:** the first 25 of its `missing`
+  filter.
+- **A row:** the album's rank in the stored list, its title linked to
+  `https://www.discogs.com/master/<id>` or `/release/<id>`, its year, artists, label,
+  styles and reasons' words, and its rating, votes, have and want once fetched.
+- **No list:** no catalog, no profile, no list and a list out of date are each a card
+  with the route's refusal in words, with a 200; a list that can't be read is a 500.
 
 The backup settings page and the two forms ([ADR 0040](decisions/0040-status-page-forms.md))
 are the owner's too, not the player's routes:

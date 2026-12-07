@@ -7,7 +7,8 @@
   [0040](0040-status-page-forms.md) (a second GET, the backup settings page, and two forms:
   the page is no longer the only GET nor read-only); amended by
   [0041](0041-the-pages-look.md) (the markup and the stylesheet); amended by
-  [0042](0042-status-counts-kept.md) (the service keeps the sync's counts for 30 s)
+  [0042](0042-status-counts-kept.md) (the service keeps the sync's counts for 30 s); amended
+  by [0044](0044-the-recommendations-page.md) (a third GET, the recommendations page)
 
 ## Context
 

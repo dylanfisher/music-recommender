@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-05
 - **Status:** accepted; amends [0021](0021-status-page-get-and-basic-sign-in.md) (the page's
-  markup and its "little inline CSS")
+  markup and its "little inline CSS"); amended by
+  [0044](0044-the-recommendations-page.md) (a third tab, Recommendations)
 
 ## Context
 

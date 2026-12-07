@@ -363,6 +363,14 @@ CSS ([ADR 0041](decisions/0041-the-pages-look.md)):
 The numbers come from the same status the `sync status` command prints and the player's
 status route returns, so the three never disagree.
 
+A third tab, **Recommendations** (`/status/recommendations`, phase 16), shows the library's
+list with no choice to make: a **Today** card of up to 12 albums drawn for the day from the
+list's first 300, favoring the higher places, one an artist and two a label; the list's first
+100 albums; and the first 25 missing albums of the library's artists. Each row links to the
+album's master or release on Discogs, with its year, artists, label, styles, rating, have and
+want and its reasons. It reads the stored list through the route's own function and changes
+nothing ([ADR 0044](decisions/0044-the-recommendations-page.md)).
+
 Its own AGENTS.md, conventions, tests and performance budgets live in its repo. The storage
 engine is SQLite ([ADR 0002](decisions/0002-sqlite-catalog-similarity-in-memory.md)).
 
