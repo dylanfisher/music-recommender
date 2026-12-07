@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
-use primitives::date::Utc;
+use primitives::date::{DAY, Utc};
 use primitives::hash::{fraction, mix};
 
 use crate::clock::unix_seconds;
@@ -24,9 +24,6 @@ pub const POOL: usize = sort::POOL;
 
 /// The most albums of one label a day. An artist has one at most; Various Artists counts as no artist.
 const LABEL_CAP: usize = 2;
-
-/// Seconds in a day.
-const DAY: i64 = 86_400;
 
 /// The UTC date of `time`, `YYYY-MM-DD`: the day [`draw`] draws for.
 #[must_use]
@@ -94,7 +91,7 @@ pub fn draw(pool: &[Listed], time: SystemTime) -> Vec<&Listed> {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{DRAWN, LABEL_CAP, date, draw};
+    use super::{DAY, DRAWN, LABEL_CAP, date, draw};
     use crate::candidate::Candidate;
     use crate::rescore::Listed;
     use crate::score::{Named, Scored, VARIOUS};
@@ -127,13 +124,12 @@ mod tests {
     }
 
     /// `seconds` after the Unix epoch.
-    fn at(seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    fn at(seconds: i64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unsigned_abs())
     }
 
     /// 2026-12-06 at midnight UTC.
-    const DECEMBER_6: u64 = 1_796_515_200;
-    const DAY: u64 = 86_400;
+    const DECEMBER_6: i64 = 1_796_515_200;
 
     #[test]
     fn the_date_is_utc() {

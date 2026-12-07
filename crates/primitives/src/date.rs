@@ -14,7 +14,7 @@ pub fn year(released: &str) -> Option<u16> {
 }
 
 /// The seconds in a day; UTC as Unix time counts it has no leap seconds.
-const DAY: i64 = 86_400;
+pub const DAY: i64 = 86_400;
 
 /// A UTC date and time, to the second, in the proleptic Gregorian calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
