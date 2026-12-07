@@ -154,12 +154,27 @@ pub fn job(
             release_of(&catalog, candidate)?.ok_or(Problem::NoMaster(id))?
         }
     };
-    let reply = fetch(config, client, clock, release_id)?;
-    let tracklist = match reply.outcome {
-        Outcome::Found { values, .. } => values,
-        outcome => return Err(Problem::Fetch(not_sent(release_id, &outcome))),
+    let not_sent = match fetch(config, client, clock, release_id)?.outcome {
+        Outcome::Found { values, .. } => return job_of(release_id, &values),
+        Outcome::NotFound => format!("Discogs has no release {release_id}"),
+        Outcome::Refused(status) => {
+            format!("Discogs refused the token (HTTP {status}); check discogs_token in the config")
+        }
+        Outcome::RateLimited(retry_after) => format!(
+            "Discogs is limiting requests; try again in {} s",
+            retry_after.unwrap_or(Duration::from_mins(1)).as_secs()
+        ),
+        Outcome::Trouble(why) => format!("Discogs couldn't send release {release_id}: {why}"),
+        Outcome::ReleaseProblem(why) => {
+            format!("Discogs's reply for release {release_id} can't be read: {why}")
+        }
     };
-    let (release, tracklists) = snapshot(release_id, &tracklist).map_err(Problem::Unfit)?;
+    Err(Problem::Fetch(not_sent))
+}
+
+/// The job for release `release_id` from its reply `tracklist`.
+fn job_of(release_id: u64, tracklist: &Tracklist) -> Result<NewJob, Problem> {
+    let (release, tracklists) = snapshot(release_id, tracklist).map_err(Problem::Unfit)?;
     Ok(NewJob {
         release,
         tracklists,
@@ -186,25 +201,6 @@ fn fetch(
     }
     db.record_send(clock.now(), REQUESTS_SPAN)?;
     Ok(client.tracklist(release_id))
-}
-
-/// Why Discogs didn't send release `release_id`, for the page.
-fn not_sent(release_id: u64, outcome: &Outcome<Tracklist>) -> String {
-    match outcome {
-        Outcome::Found { .. } => unreachable!("a release found was sent"),
-        Outcome::NotFound => format!("Discogs has no release {release_id}"),
-        Outcome::Refused(status) => {
-            format!("Discogs refused the token (HTTP {status}); check discogs_token in the config")
-        }
-        Outcome::RateLimited(retry_after) => format!(
-            "Discogs is limiting requests; try again in {} s",
-            retry_after.unwrap_or(Duration::from_mins(1)).as_secs()
-        ),
-        Outcome::Trouble(why) => format!("Discogs couldn't send release {release_id}: {why}"),
-        Outcome::ReleaseProblem(why) => {
-            format!("Discogs's reply for release {release_id} can't be read: {why}")
-        }
-    }
 }
 
 /// A row of the tracklist as the player's catalog holds it (`CatalogTrack`): text trimmed,
