@@ -60,3 +60,29 @@ fn no_file_reads_as_missing_and_creates_none() {
     ));
     assert!(!dir.join("history.sqlite").exists());
 }
+
+#[test]
+fn a_count_past_what_sqlite_stores_is_refused_and_leaves_the_row() {
+    let mut db = History::open(&data_dir("history", "too-large")).unwrap();
+    let recording = db.recording().unwrap();
+    let error = recording
+        .add(&rise(20_000, "a1", u64::MAX, 0))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("a1"), "{error}");
+    recording
+        .add(&rise(20_000, "a1", i64::MAX.cast_unsigned(), 1))
+        .unwrap();
+    // A sum past it is refused, not turned into a float.
+    assert!(recording.add(&rise(20_000, "a1", 1, 0)).is_err());
+    assert!(
+        recording
+            .add(&rise(20_000, "a1", 0, i64::MAX.cast_unsigned()))
+            .is_err()
+    );
+    recording.commit().unwrap();
+    assert_eq!(
+        db.since(0).unwrap(),
+        [rise(20_000, "a1", i64::MAX.cast_unsigned(), 1)]
+    );
+}

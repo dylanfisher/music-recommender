@@ -173,26 +173,43 @@ impl Recording<'_> {
     ///
     /// # Errors
     ///
-    /// When the write fails.
+    /// When the write fails, or a count, or the day's sum with it, would pass
+    /// 9,223,372,036,854,775,807, the most SQLite stores as an integer: the row is left as it
+    /// was. The profile accepts any `u64` count, so this is where one too large is refused.
     pub fn add(&self, rise: &Rise) -> Result<(), DatabaseError> {
-        // A rise past i64::MAX is no count a player keeps; SQLite stores at most that.
-        let stored = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
-        self.transaction
+        let too_large = || {
+            DatabaseError::new(
+                NAME,
+                self.path,
+                format!(
+                    "album {:?} on day {}: its plays or skips would pass {}, the most the \
+                     history stores",
+                    rise.key,
+                    rise.day,
+                    i64::MAX
+                ),
+            )
+        };
+        let (Ok(plays), Ok(skips)) = (i64::try_from(rise.plays), i64::try_from(rise.skips)) else {
+            return Err(too_large());
+        };
+        // The update's condition keeps a sum within i64, which SQLite would otherwise turn
+        // into a float.
+        let changed = self
+            .transaction
             .prepare_cached(
                 "INSERT INTO rise (day, key, plays, skips) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (day, key) DO UPDATE SET
-                 plays = plays + excluded.plays, skips = skips + excluded.skips",
+                 plays = plays + excluded.plays, skips = skips + excluded.skips
+                 WHERE plays <= 9223372036854775807 - excluded.plays
+                 AND skips <= 9223372036854775807 - excluded.skips",
             )
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    rise.day,
-                    rise.key,
-                    stored(rise.plays),
-                    stored(rise.skips)
-                ])
-            })
-            .map(|_| ())
-            .map_err(|error| failure(self.path, error))
+            .and_then(|mut statement| statement.execute(params![rise.day, rise.key, plays, skips]))
+            .map_err(|error| failure(self.path, error))?;
+        if changed == 0 {
+            return Err(too_large());
+        }
+        Ok(())
     }
 
     /// Keeps what was added and lets go of the write lock.
