@@ -1093,6 +1093,28 @@ fn after_a_429_the_presses_wait_without_asking_discogs_and_say_until_when() {
 }
 
 #[test]
+fn a_long_reason_is_cut_short_on_its_row() {
+    // A reply the client can't read, whose error quotes 5,000 characters of it.
+    let discogs =
+        Stub::start(|_| stub::reply(200, &[], &format!("{{\"id\": \"{}\"}}", "x".repeat(5_000))));
+    let (addr, _, _) = downloads_server("long-note", &discogs);
+    assert_eq!(press(addr, RECOMMENDED, "release/2003").status, 303);
+    let body = page(addr, RECOMMENDED);
+    let note = row(&body, "release/2003")
+        .split("<span class=\"note\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</span>").next())
+        .unwrap_or_else(|| panic!("no note\n{body}"));
+    assert!(
+        note.starts_with("Discogs&#39;s reply for release 2003"),
+        "{note}"
+    );
+    assert!(note.ends_with('…'), "{note}");
+    // 200 characters, some of them escaped.
+    assert!(note.len() < 300, "{note}");
+}
+
+#[test]
 fn the_button_s_form_is_refused_from_elsewhere_with_another_field_and_with_the_downloads_off() {
     let discogs = discogs(false);
     let (addr, _, _) = downloads_server("refused", &discogs);

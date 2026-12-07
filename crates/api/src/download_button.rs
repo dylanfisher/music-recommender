@@ -35,6 +35,10 @@ const NOTE_KEPT: Duration = Duration::from_hours(1);
 /// The most notes kept: about a page of albums. The oldest goes first.
 const MAX_NOTES: usize = 100;
 
+/// The most characters of a note shown, the last of them an ellipsis: an error can carry
+/// text from Discogs's reply, which mustn't grow the pages.
+const NOTE_CHARS: usize = 200;
+
 /// An album, as its candidate's kind and id.
 type Album = (Kind, u64);
 
@@ -65,10 +69,16 @@ impl Presses {
         }
     }
 
-    /// Leaves `text` on `album`'s row at `now`, in place of an older note, dropping the
+    /// Leaves `text`, cut to `NOTE_CHARS`, on `album`'s row at `now`, in place of an older
+    /// note, dropping the
     /// oldest past `MAX_NOTES`. A note past `NOTE_KEPT` isn't shown; the cap alone bounds
     /// what is kept.
     fn note(&self, album: Album, now: SystemTime, text: String) {
+        let text = if text.chars().count() > NOTE_CHARS {
+            text.chars().take(NOTE_CHARS - 1).chain(['…']).collect()
+        } else {
+            text
+        };
         let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         notes.insert(album, (now, text));
         if notes.len() > MAX_NOTES
