@@ -38,6 +38,9 @@ release
 title
 type
 year
+# The Discogs API's key for a release's tracks (sources::discogs::api) and the downloads
+# API's index into a snapshot's tracklists (api::downloads): two formats' own names.
+tracklist
 # Catalog table names (catalog::build) that share a spelling with the dumps' XML elements
 # (sources::discogs) or the downloads API's JSON: a table is the catalog's own name.
 country
