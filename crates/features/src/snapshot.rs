@@ -14,8 +14,8 @@ use catalog::community::Community;
 use catalog::discogs::{Catalog, CatalogError, Reading};
 use catalog::error::DatabaseError;
 use config::Config;
-use primitives::duration;
 use primitives::fold::without_number_suffix;
+use primitives::{date, duration};
 // The client, for the API, which reaches the Discogs API through here.
 pub use sources::discogs::api::Client;
 use sources::discogs::api::{Credit, Outcome, Reply, Row, Tracklist};
@@ -289,7 +289,9 @@ pub fn snapshot(release_id: u64, reply: &Tracklist) -> Result<(Release, Vec<Vec<
             .map_err(|_| malformed("its id is out of range".to_string()))?,
         artist,
         title,
-        year: released.as_deref().and_then(year),
+        // The player keeps any number above 0 in the first four characters; the dumps' parser
+        // keeps four digits that aren't all zero, which differs only for a sign or a space.
+        year: released.as_deref().and_then(date::year).map(i32::from),
     };
     Ok((release, tracklists))
 }
@@ -440,13 +442,6 @@ fn artist(artists: &[Credit]) -> Result<String, String> {
         }
     }
     Ok(text)
-}
-
-/// The year of a `released` date, `1979-03-00`: its first four characters, when they are a
-/// number above 0, as the player reads it.
-fn year(released: &str) -> Option<i32> {
-    let first: String = released.chars().take(4).collect();
-    first.parse().ok().filter(|&year| year > 0)
 }
 
 /// `text` trimmed as the dump parser trims it, refused past `MAX_CHARS` characters.
