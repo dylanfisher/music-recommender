@@ -44,7 +44,12 @@ fn config(test: &str) -> Config {
         album("Cora Seed", "Seed Album", Some(2001), 3),
         album("The Made-Up Band", "First Album", Some(1002), 1),
     ];
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     config
 }
 
@@ -550,7 +555,12 @@ fn budget_of_a_discography_on_1m_generated_releases() {
             )
         })
         .collect();
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     // Ids past the generated set's, masters and releases from 3M and from 4M.
     add_artist(&config, 9_000_001, 450, 50, 3_000_000);
     add_artist(&config, 9_000_002, 25, 5, 4_000_000);

@@ -99,7 +99,7 @@ fn server(
         import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     }
     if let Some(profile) = profile {
-        profile::keep(profile, &config.data_dir).unwrap();
+        profile::keep(profile, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     }
     client::serve_slots(
         config,
@@ -289,7 +289,12 @@ fn budget_of_threads_on_1m_generated_releases() {
             }
         })
         .collect();
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let addr = client::serve_slots(
         config,
         api::LIMITS,

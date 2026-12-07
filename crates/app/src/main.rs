@@ -107,7 +107,7 @@ fn run(config_path: Option<&Path>, command: &[&str]) -> Result<(), String> {
             let config = config()?;
             let profile = profile::load(Path::new(file)).map_err(|e| e.to_string())?;
             let queued = profile::queue(&profile, &config).map_err(|e| e.to_string())?;
-            let kept = profile::keep(&profile, &config.data_dir);
+            let kept = profile::keep(&profile, &config.data_dir, clock.now());
             if kept.as_ref().is_err_and(|error| !error.is_kept()) {
                 return kept.map_err(|e| e.to_string());
             }

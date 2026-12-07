@@ -47,7 +47,12 @@ fn played(album: Album, days: i64) -> Album {
 }
 
 fn keep(config: &Config, albums: Vec<Album>) {
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
 }
 
 fn rediscover(config: &Config) -> Rediscover {
@@ -319,7 +324,12 @@ fn budget_of_a_day_on_1m_generated_releases() {
         seeds.seeds.len(),
         started.elapsed()
     );
-    profile::keep(&profile, &config.data_dir).unwrap();
+    profile::keep(
+        &profile,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let kept = Kept::default();
     for time in ["first", "again"] {
         let started = Instant::now();

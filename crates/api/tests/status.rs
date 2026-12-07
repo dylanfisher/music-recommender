@@ -385,7 +385,12 @@ fn shows_the_scores_in_use() {
             "skips": 0}]}"#,
     )
     .unwrap();
-    features::profile::keep(&profile, &config.data_dir).unwrap();
+    features::profile::keep(
+        &profile,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let Ok(features::rescore::Summary::Built(computed)) =
         features::rescore::run(&config, &clock, &mut |_| {})
     else {

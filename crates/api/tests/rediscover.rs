@@ -92,7 +92,7 @@ fn server(test: &str, catalog: bool, profile: Option<&Profile>) -> (SocketAddr, 
         import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     }
     if let Some(profile) = profile {
-        profile::keep(profile, &config.data_dir).unwrap();
+        profile::keep(profile, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     }
     let clock = Arc::new(FakeClock::new());
     let addr = client::serve_at(config, api::LIMITS, clock.clone());

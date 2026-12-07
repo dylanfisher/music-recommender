@@ -77,6 +77,7 @@ fn keep(config: &Config, albums: &[Album]) {
             albums: albums.to_vec(),
         },
         &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
     )
     .unwrap();
 }

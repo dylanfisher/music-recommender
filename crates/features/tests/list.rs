@@ -51,7 +51,12 @@ fn library(config: &Config, more: Vec<Album>) {
         album("Ann Example", "Untitled", Some(1003), 3),
     ];
     albums.extend(more);
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     rescore::run(config, &FakeClock::new(), &mut |_| {}).unwrap();
 }
 
@@ -118,6 +123,7 @@ fn without_a_stored_list_the_whole_library_is_refused_with_how_to_make_one() {
             albums: vec![album("Cora Seed", "Seed Album", Some(2001), 3)],
         },
         &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
     )
     .unwrap();
     let error = refused(&config, Of::Library);
@@ -135,7 +141,12 @@ fn a_list_computed_from_another_profile_is_refused_until_it_is_rebuilt() {
         album("Ann Example", "Untitled", Some(1003), 3),
     ];
     albums.push(album("New Band", "New Album", None, 3));
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let error = refused(&config, Of::Library);
     assert!(matches!(error, ListError::Stale { .. }), "{error:?}");
     // No rebuild is running, so waiting would not help: it says what rebuilds now.
@@ -621,7 +632,12 @@ fn a_seed_list_is_computed_once_and_read_from_disk_until_the_inputs_change() {
     // A play more changes the profile's inputs: the list is computed again, the old one gone.
     let mut albums = profile::kept(&config.data_dir).unwrap().unwrap().albums;
     albums[0].plays += 1;
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let (_, log) = open_logged(&config, &clock, &Of::Album(2001));
     assert!(computed_it(&log), "{log:?}");
     let lists = config.data_dir.join("seed-lists");
@@ -739,7 +755,12 @@ fn budget_of_the_lists_on_1m_generated_releases() {
         })
         .collect();
     let started = Instant::now();
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     println!(
         "the whole library scored and stored in {:?}",
@@ -860,7 +881,7 @@ fn a_profile_kept_while_waiting_for_the_lock_is_what_the_list_is_scored_from() {
     albums[0].plays += 1;
     let new = Profile { albums };
     // Another seed's list of the new profile's inputs is kept.
-    profile::keep(&new, &config.data_dir).unwrap();
+    profile::keep(&new, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     let clock = FakeClock::new();
     let (other, _) = open_logged(&config, &clock, &Of::Artist("Cora Seed".to_string()));
     let new_inputs = other.computed().inputs.clone();
@@ -875,7 +896,7 @@ fn a_profile_kept_while_waiting_for_the_lock_is_what_the_list_is_scored_from() {
     };
     assert_eq!(other_files(&config).len(), 1);
     // A request opens with the old profile and waits for the lock; the profile changes.
-    profile::keep(&old, &config.data_dir).unwrap();
+    profile::keep(&old, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     let computing = catalog::seed_list::lock(&config.data_dir, || {}).unwrap();
     let (said, lines) = mpsc::channel();
     let opened = thread::scope(|scope| {
@@ -886,7 +907,7 @@ fn a_profile_kept_while_waiting_for_the_lock_is_what_the_list_is_scored_from() {
             .unwrap()
         });
         assert!(lines.recv_timeout(WAIT).unwrap().contains("waiting"));
-        profile::keep(&new, &config.data_dir).unwrap();
+        profile::keep(&new, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
         drop(computing);
         request.join().unwrap()
     });

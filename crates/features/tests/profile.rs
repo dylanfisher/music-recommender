@@ -6,6 +6,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use catalog::community::{Community, Request};
+use catalog::discogs::Reading;
+use catalog::history::{History, Rise};
 use config::Config;
 
 #[path = "../../config/tests/support/setup.rs"]
@@ -185,7 +187,7 @@ fn keeps_a_profile_and_reads_it_back() {
     let (_, config) = setup("kept");
     assert!(profile::kept(&config.data_dir).unwrap().is_none());
     let loaded = profile::load(&fixture("profile.json")).unwrap();
-    profile::keep(&loaded, &config.data_dir).unwrap();
+    profile::keep(&loaded, &config.data_dir, SystemTime::UNIX_EPOCH).unwrap();
     assert_eq!(profile::kept(&config.data_dir).unwrap(), Some(loaded));
 }
 
@@ -195,13 +197,22 @@ fn a_second_profile_replaces_the_first_whole() {
     profile::keep(
         &profile::load(&fixture("profile.json")).unwrap(),
         &config.data_dir,
+        SystemTime::UNIX_EPOCH,
     )
     .unwrap();
     let second = profile::load(&fixture("profile-no-ids.json")).unwrap();
-    profile::keep(&second, &config.data_dir).unwrap();
+    profile::keep(&second, &config.data_dir, SystemTime::UNIX_EPOCH).unwrap();
     assert_eq!(profile::kept(&config.data_dir).unwrap(), Some(second));
     // Only the kept file is left: no partly written one beside it.
-    assert_eq!(support::files(&config.data_dir), ["profile.json"]);
+    assert_eq!(profile_files(&config.data_dir), ["profile.json"]);
+}
+
+/// The names of the profile's files in `data_dir`, leaving out the history's.
+fn profile_files(data_dir: &Path) -> Vec<String> {
+    support::files(data_dir)
+        .into_iter()
+        .filter(|name| name.starts_with("profile"))
+        .collect()
 }
 
 /// A profile of `albums` albums by `artist`, large enough that two writes overlap.
@@ -236,14 +247,14 @@ fn two_keeps_at_once_leave_one_of_them_whole() {
             let data_dir = &config.data_dir;
             scope.spawn(move || {
                 for _ in 0..40 {
-                    profile::keep(profile, data_dir).unwrap();
+                    profile::keep(profile, data_dir, SystemTime::UNIX_EPOCH).unwrap();
                 }
             });
         }
     });
     let kept = profile::kept(&config.data_dir).unwrap().unwrap();
     assert!(kept == first || kept == second);
-    assert_eq!(support::files(&config.data_dir), ["profile.json"]);
+    assert_eq!(profile_files(&config.data_dir), ["profile.json"]);
 }
 
 #[test]
@@ -260,7 +271,7 @@ fn a_profile_at_the_cap_is_kept_and_read_back() {
     let json = album(&"x".repeat(padding));
     assert_eq!(json.len() as u64, MAX_BYTES);
     let accepted = profile::parse(json.as_bytes()).unwrap();
-    profile::keep(&accepted, &config.data_dir).unwrap();
+    profile::keep(&accepted, &config.data_dir, SystemTime::UNIX_EPOCH).unwrap();
     assert!(
         config
             .data_dir
@@ -291,7 +302,7 @@ fn a_kept_profile_that_doesnt_parse_is_an_error_and_stays_until_replaced() {
     assert!(profile::kept(&config.data_dir).is_err());
     // Keeping a profile replaces it.
     let accepted = profile::parse(valid.as_bytes()).unwrap();
-    profile::keep(&accepted, &config.data_dir).unwrap();
+    profile::keep(&accepted, &config.data_dir, SystemTime::UNIX_EPOCH).unwrap();
     assert_eq!(profile::kept(&config.data_dir).unwrap(), Some(accepted));
 }
 
@@ -316,9 +327,133 @@ fn a_keep_removes_the_files_of_keeps_that_died_and_not_ones_under_way() {
     let under_way = aged("profile.next.4243.0.json", Duration::ZERO);
     // Not a keep's file, however old.
     let other = aged("profile.next.notes.txt", Duration::from_hours(1));
-    profile::keep(&Profile { albums: Vec::new() }, data_dir).unwrap();
+    profile::keep(
+        &Profile { albums: Vec::new() },
+        data_dir,
+        SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     assert!(!stale.exists());
     assert!(under_way.exists());
     assert!(other.exists());
     assert!(data_dir.join("profile.json").exists());
+}
+
+/// An album `key` with `plays` and `skips`.
+fn counted(key: &str, plays: u64, skips: u64) -> Album {
+    Album {
+        key: key.to_string(),
+        plays,
+        skips,
+        ..big("Counted", 1).albums.remove(0)
+    }
+}
+
+/// Noon UTC on day `day` since 1970-01-01.
+fn noon(day: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(day * 86_400 + 43_200)
+}
+
+/// Every rise in the history in `data_dir`.
+fn history(data_dir: &Path) -> Vec<Rise> {
+    let Reading::Open(history) = History::open_read_only(data_dir).unwrap() else {
+        panic!("no history");
+    };
+    history.since(i64::MIN).unwrap()
+}
+
+fn rise(day: i64, key: &str, plays: u64, skips: u64) -> Rise {
+    Rise {
+        day,
+        key: key.to_string(),
+        plays,
+        skips,
+    }
+}
+
+#[test]
+fn a_keep_adds_each_album_s_rise_since_the_profile_before_to_the_history() {
+    let (_, config) = setup("history");
+    let data_dir = &config.data_dir;
+    let keep = |albums: Vec<Album>, day| profile::keep(&Profile { albums }, data_dir, noon(day));
+    keep(
+        vec![
+            counted("same", 5, 1),
+            counted("played", 5, 1),
+            counted("reset", 9, 3),
+            counted("skipped", 2, 0),
+        ],
+        20_000,
+    )
+    .unwrap();
+    // The first profile has nothing to measure from.
+    assert_eq!(history(data_dir), []);
+    keep(
+        vec![
+            counted("same", 5, 1),
+            counted("played", 8, 2),
+            // The player was reset: a fall records nothing.
+            counted("reset", 1, 0),
+            counted("skipped", 2, 4),
+            // New to the profile: nothing to measure from either.
+            counted("new", 7, 0),
+        ],
+        20_001,
+    )
+    .unwrap();
+    assert_eq!(
+        history(data_dir),
+        [rise(20_001, "played", 3, 1), rise(20_001, "skipped", 0, 4)]
+    );
+    // A third profile the same day adds to the day's rows; one the next day starts its own.
+    keep(
+        vec![counted("played", 10, 2), counted("reset", 2, 0)],
+        20_001,
+    )
+    .unwrap();
+    keep(vec![counted("played", 11, 2)], 20_002).unwrap();
+    assert_eq!(
+        history(data_dir),
+        [
+            rise(20_001, "played", 5, 1),
+            rise(20_001, "reset", 1, 0),
+            rise(20_001, "skipped", 0, 4),
+            rise(20_002, "played", 1, 0),
+        ]
+    );
+}
+
+#[test]
+fn a_kept_profile_that_doesnt_parse_is_measured_from_as_none() {
+    let (_, config) = setup("history-unparsed");
+    let data_dir = &config.data_dir;
+    fs::write(data_dir.join("profile.json"), "{").unwrap();
+    let profile = Profile {
+        albums: vec![counted("a", 4, 0)],
+    };
+    profile::keep(&profile, data_dir, noon(20_000)).unwrap();
+    assert_eq!(history(data_dir), []);
+    assert_eq!(profile::kept(data_dir).unwrap(), Some(profile));
+}
+
+#[test]
+fn a_keep_that_can_t_take_the_history_s_lock_keeps_nothing() {
+    let (_, config) = setup("history-locked");
+    let data_dir = &config.data_dir;
+    let first = Profile {
+        albums: vec![counted("a", 1, 0)],
+    };
+    profile::keep(&first, data_dir, noon(20_000)).unwrap();
+    // Another keep holds the lock past the busy timeout.
+    let mut other = History::open(data_dir).unwrap();
+    let held = other.recording().unwrap();
+    let second = Profile {
+        albums: vec![counted("a", 2, 0)],
+    };
+    let error = profile::keep(&second, data_dir, noon(20_000)).unwrap_err();
+    assert!(matches!(error, ProfileError::Database(_)), "{error}");
+    assert!(!error.is_kept());
+    drop(held);
+    assert_eq!(profile::kept(data_dir).unwrap(), Some(first));
+    assert_eq!(history(data_dir), []);
 }

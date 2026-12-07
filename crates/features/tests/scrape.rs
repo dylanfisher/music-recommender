@@ -38,7 +38,12 @@ const EMPTY_MASTER_PAGE: &str = r#"{"pagination": {"pages": 1}, "versions": []}"
 fn library(test: &str, albums: Vec<Album>) -> Config {
     let config = catalog_support::imported_config("scrape", test, catalog_support::fixture_set);
     let profile = Profile { albums };
-    profile::keep(&profile, &config.data_dir).unwrap();
+    profile::keep(
+        &profile,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     profile::queue(&profile, &config).unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     config
@@ -153,7 +158,12 @@ fn a_rebuild_after_the_sweep_makes_a_master_s_most_owned_version_its_representat
     assert_eq!(representative(&config), Some(1001));
     asked(&config, &stub, &FakeClock::new());
     // The next rebuild, after the player sends a play more.
-    profile::keep(&Profile { albums: albums(11) }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums: albums(11) },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     assert_eq!(representative(&config), Some(1002));
 }
@@ -241,7 +251,12 @@ fn the_next_batch_of_ratings_is_queued_once_the_one_before_is_fetched() {
         })
         .collect();
     let profile = Profile { albums };
-    profile::keep(&profile, &config.data_dir).unwrap();
+    profile::keep(
+        &profile,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     profile::queue(&profile, &config).unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     let candidates = catalog_support::stored(&config.data_dir, 0)
@@ -285,7 +300,12 @@ fn an_idle_serve_starts_a_run_when_a_new_list_is_stored() {
             // Example's album, and the rebuild stores a list with her candidates.
             100 => {
                 let albums = vec![tagged(2001, 0), tagged(1003, 10)];
-                profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+                profile::keep(
+                    &Profile { albums },
+                    &config.data_dir,
+                    std::time::SystemTime::UNIX_EPOCH,
+                )
+                .unwrap();
                 rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
             }
             // serve never returns; stop it once it is idle again.

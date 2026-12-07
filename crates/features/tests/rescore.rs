@@ -36,7 +36,12 @@ fn config(test: &str) -> Config {
 
 /// Keeps a profile of `albums` in the config's data directory, as `POST /v1/profile` does.
 fn keep(config: &Config, albums: Vec<Album>) {
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
 }
 
 fn run(config: &Config, clock: &FakeClock) -> Summary {

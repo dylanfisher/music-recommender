@@ -314,7 +314,12 @@ fn listing(dir: &Path) -> Vec<(String, u64, std::time::SystemTime)> {
 #[test]
 fn run_reports_the_split_and_writes_nothing() {
     let config = config("run");
-    profile::keep(&every_release(), &config.data_dir).unwrap();
+    profile::keep(
+        &every_release(),
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let before = listing(&config.data_dir);
     let report = evaluate::run(&config, &FakeClock::new(), evaluate::SEED).unwrap();
     assert_eq!(listing(&config.data_dir), before);
@@ -382,7 +387,12 @@ fn run_refuses_without_a_catalog_a_profile_or_a_tagged_album() {
             album("Hal Unknown", "Not In The Catalog", Some(9998), 3),
         ],
     };
-    profile::keep(&untagged, &config.data_dir).unwrap();
+    profile::keep(
+        &untagged,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let error = evaluate::run(&config, &FakeClock::new(), evaluate::SEED).unwrap_err();
     assert!(matches!(error, EvaluateError::NoTagged), "{error:?}");
     assert!(error.to_string().contains("tagged"), "{error}");
@@ -414,7 +424,12 @@ fn budget_of_the_evaluation_on_1m_generated_releases() {
             }
         })
         .collect();
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let report = evaluate::run(&config, &features::clock::SystemClock, evaluate::SEED).unwrap();
     println!("{report}");
 }

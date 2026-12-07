@@ -2,8 +2,10 @@
 //! `docs/api.md` gives. The player sends it to `POST /v1/profile`, and `profile load` reads
 //! the same JSON from a file. The last one accepted is kept in the data directory, replacing
 //! the one before it whole, and its Discogs release ids are queued for the sync (ADR 0025).
+//! Each keep adds what each album's plays and skips rose by since the profile before it to
+//! the history of plays, the only record of when an album was played (ADR 0045).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -13,9 +15,13 @@ use std::time::{Duration, SystemTime};
 
 use catalog::community::{Community, Tier};
 use catalog::error::DatabaseError;
+use catalog::history::{History, Recording, Rise};
 use catalog::swap::{SwapError, swap_in};
 use config::Config;
+use primitives::date::DAY;
 use serde::{Deserialize, Serialize};
+
+use crate::clock::unix_seconds;
 
 /// The largest profile accepted. The library's 6,541 albums come to about 2 MB, so this
 /// leaves room for a library ten times the size and stops a wrong file early.
@@ -91,8 +97,11 @@ pub enum ProfileError {
     Json(PathBuf, serde_json::Error),
     /// An album has a value out of range. Holds its position in `albums`, from 0.
     Invalid(PathBuf, usize, &'static str),
-    /// The community database failed.
+    /// The community database or the history of plays failed.
     Database(DatabaseError),
+    /// The profile is kept, but what its albums' plays rose by couldn't be added to the
+    /// history ([`ProfileError::is_kept`]).
+    History(DatabaseError),
     /// The kept profile can't be written.
     Write(PathBuf, io::Error),
     /// The kept profile can't be swapped in, or it is kept but syncing its directory
@@ -121,6 +130,10 @@ impl fmt::Display for ProfileError {
                 write!(f, "{}: albums[{index}]: {problem}", path.display())
             }
             Self::Database(error) => error.fmt(f),
+            Self::History(error) => write!(
+                f,
+                "the profile is kept, but what its plays rose by isn't in the history: {error}"
+            ),
             Self::Unparsed(refused) => write!(
                 f,
                 "kept profile {refused}; a new `profile load` or POST /v1/profile replaces it"
@@ -133,10 +146,10 @@ impl std::error::Error for ProfileError {}
 
 impl ProfileError {
     /// Whether the profile is in place despite this error, which `keep` returns when only
-    /// the sync after its rename failed.
+    /// the sync after its rename failed, or the history's write after it.
     #[must_use]
     pub fn is_kept(&self) -> bool {
-        matches!(self, Self::Swap(error) if error.is_swapped())
+        matches!(self, Self::Swap(error) if error.is_swapped()) || matches!(self, Self::History(_))
     }
 }
 
@@ -230,13 +243,29 @@ pub fn parse(json: &[u8]) -> Result<Profile, Refused> {
 /// leaves one or the other, and keeps at once leave the last one renamed. A file that an
 /// earlier keep left by a crash, one over `STALE_AFTER` old, is removed first.
 ///
+/// What each album's plays and skips rose by since the profile kept before, told apart by
+/// its `key`, is added to the history for the UTC day of `now`. A fall, an album new to the
+/// profile and the first profile kept add nothing. The history's write lock is held from
+/// before the kept profile is read until the rises are written, so two keeps at once, in one
+/// process or two, each measure from the other's profile and count no play twice.
+///
 /// # Errors
 ///
-/// When the directory can't be listed or a file can't be written or renamed: nothing is
-/// kept then. When only the sync of the directory after the rename fails, the profile is
-/// kept and the error says so ([`ProfileError::is_kept`]).
-pub fn keep(profile: &Profile, data_dir: &Path) -> Result<(), ProfileError> {
+/// When the history can't be opened, the kept profile can't be read (one that isn't a
+/// profile counts as none), or the directory can't be listed or a file can't be written or
+/// renamed: nothing is kept then. When only the sync of the directory after the rename, or
+/// the history's write, fails, the profile is kept and the error says so
+/// ([`ProfileError::is_kept`]).
+pub fn keep(profile: &Profile, data_dir: &Path, now: SystemTime) -> Result<(), ProfileError> {
     remove_stale(data_dir)?;
+    let mut history = History::open(data_dir).map_err(ProfileError::Database)?;
+    let recording = history.recording().map_err(ProfileError::Database)?;
+    let previous = match kept(data_dir) {
+        Ok(previous) => previous,
+        // A kept file that doesn't parse holds no counts to measure from; this keep replaces it.
+        Err(ProfileError::Unparsed(_)) => None,
+        Err(error) => return Err(error),
+    };
     let next = data_dir.join(format!(
         "profile.next.{}.{}.json",
         std::process::id(),
@@ -252,8 +281,52 @@ pub fn keep(profile: &Profile, data_dir: &Path) -> Result<(), ProfileError> {
         // A partly written file would stay for good under its own name. Removing it can
         // fail too, and the write's error is the one to report.
         let _ = fs::remove_file(&next);
+        return kept;
     }
-    kept
+    let day = unix_seconds(now).div_euclid(DAY);
+    let recorded = record(recording, previous.as_ref(), profile, day);
+    kept.and(recorded.map_err(ProfileError::History))
+}
+
+/// Adds what each album of `next` rose by since `previous` to the history on `day`, and
+/// commits it.
+fn record(
+    recording: Recording<'_>,
+    previous: Option<&Profile>,
+    next: &Profile,
+    day: i64,
+) -> Result<(), DatabaseError> {
+    if let Some(previous) = previous {
+        for rise in rises(previous, next, day) {
+            recording.add(&rise)?;
+        }
+    }
+    recording.commit()
+}
+
+/// What the plays and skips of each album of `next` rose by since `previous`, on `day`; the
+/// albums in both by `key` whose plays or skips rose. A count that fell, as after a reset
+/// in the player, rose by nothing.
+fn rises(previous: &Profile, next: &Profile, day: i64) -> Vec<Rise> {
+    let before: HashMap<&str, &Album> = previous
+        .albums
+        .iter()
+        .map(|album| (album.key.as_str(), album))
+        .collect();
+    next.albums
+        .iter()
+        .filter_map(|album| {
+            let old = before.get(album.key.as_str())?;
+            let plays = album.plays.saturating_sub(old.plays);
+            let skips = album.skips.saturating_sub(old.skips);
+            (plays > 0 || skips > 0).then(|| Rise {
+                day,
+                key: album.key.clone(),
+                plays,
+                skips,
+            })
+        })
+        .collect()
 }
 
 /// Removes the `profile.next.*.json` files in `data_dir` that are over `STALE_AFTER` old.

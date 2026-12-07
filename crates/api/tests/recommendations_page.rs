@@ -180,7 +180,12 @@ fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<Fa
         import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     }
     if *setup >= Setup::Profile {
-        profile::keep(&seeds(), &config.data_dir).unwrap();
+        profile::keep(
+            &seeds(),
+            &config.data_dir,
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .unwrap();
     }
     if *setup >= Setup::Scored {
         rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
@@ -430,7 +435,12 @@ fn says_why_there_is_no_list_and_changes_nothing() {
     let (addr, _, config) = server("out-of-date", &Setup::Scored, None);
     let mut changed = seeds();
     changed.albums[0].plays += 1;
-    profile::keep(&changed, &config.data_dir).unwrap();
+    profile::keep(
+        &changed,
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     let before = support::files(&config.data_dir);
     for (path, _) in PAGES {
         let body = page(addr, path);
@@ -623,7 +633,12 @@ fn budget_of_the_page_on_1m_generated_releases() {
             }
         })
         .collect();
-    profile::keep(&Profile { albums }, &config.data_dir).unwrap();
+    profile::keep(
+        &Profile { albums },
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
+    )
+    .unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
     let addr = client::serve_slots(
         config,

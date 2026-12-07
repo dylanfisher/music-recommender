@@ -131,7 +131,7 @@ pub(crate) fn answer(
     let path = request.path.as_str();
     let result = match Route::at(path) {
         Some(Route::Ping) => ping(&request.body),
-        Some(Route::Profile) => profile::answer(&request.body, config, rescore),
+        Some(Route::Profile) => profile::answer(&request.body, config, clock, rescore),
         Some(Route::Community) => {
             object(&request.body).and_then(|body| community::answer(&body, config))
         }

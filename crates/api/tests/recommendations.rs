@@ -106,7 +106,12 @@ fn server_slots(test: &str, setup: &Setup, slots: SeedSlots) -> (SocketAddr, Pat
         import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     }
     if *setup >= Setup::Profile {
-        profile::keep(&seeds(), &config.data_dir).unwrap();
+        profile::keep(
+            &seeds(),
+            &config.data_dir,
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .unwrap();
     }
     if *setup >= Setup::Scored {
         rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
@@ -507,6 +512,7 @@ fn an_artist_s_discography_comes_in_the_scored_lists_shape_without_a_score() {
             albums: vec![album("The Made-Up Band", "First Album", 1002)],
         },
         &data_dir,
+        std::time::SystemTime::UNIX_EPOCH,
     )
     .unwrap();
     let band = ok(
@@ -602,7 +608,7 @@ fn what_can_t_be_listed_is_refused_with_its_code() {
     let (addr, data_dir) = server("out-of-date", &Setup::Scored);
     let mut changed = seeds();
     changed.albums[0].plays += 1;
-    profile::keep(&changed, &data_dir).unwrap();
+    profile::keep(&changed, &data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     let (code, error) = refused(addr, &library);
     assert_eq!(code, "out_of_date");
     assert_eq!(error["rebuilding"], false);

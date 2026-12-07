@@ -5,6 +5,7 @@
 //! (ADRs 0024, 0025, 0026).
 
 use config::Config;
+use features::clock::Clock;
 use features::profile;
 use features::rescore::Requests;
 use serde_json::{Map, json};
@@ -12,9 +13,14 @@ use serde_json::{Map, json};
 use crate::body::internal;
 use crate::reply::{Refusal, Reply};
 
-/// Keeps the profile in `body`, asks `rescore` for a rebuild, and answers with what queueing
-/// it did. The server has already capped the body at `profile::MAX_BYTES`.
-pub(crate) fn answer(body: &[u8], config: &Config, rescore: &Requests) -> Result<Reply, Refusal> {
+/// Keeps the profile in `body` on `clock`'s day, asks `rescore` for a rebuild, and answers
+/// with what queueing it did. The server has already capped the body at `profile::MAX_BYTES`.
+pub(crate) fn answer(
+    body: &[u8],
+    config: &Config,
+    clock: &dyn Clock,
+    rescore: &Requests,
+) -> Result<Reply, Refusal> {
     let profile =
         profile::parse(body).map_err(|refused| Refusal::BadRequest(refused.to_string()))?;
     // Queue, keep, then ask for the rebuild: a request that fails leaves no kept profile and
@@ -22,7 +28,7 @@ pub(crate) fn answer(body: &[u8], config: &Config, rescore: &Requests) -> Result
     // rename has kept the profile, so it asks for the rebuild and is still answered as the
     // failure it is.
     let queued = profile::queue(&profile, config).map_err(internal)?;
-    if let Err(error) = profile::keep(&profile, &config.data_dir) {
+    if let Err(error) = profile::keep(&profile, &config.data_dir, clock.now()) {
         if error.is_kept() {
             rescore.request();
         }
