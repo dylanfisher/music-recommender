@@ -395,7 +395,9 @@ fn cards(
         presses,
         &list,
         view.path(),
-        sections.iter().flat_map(|(_, albums)| albums),
+        sections
+            .iter()
+            .flat_map(|(section, albums)| albums.iter().take(view.shows(*section))),
     )?;
     Ok(sections
         .iter()

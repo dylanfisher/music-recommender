@@ -91,10 +91,14 @@ impl Presses {
     }
 
     /// The notes still shown at `now`, of the albums in `albums`.
-    fn shown_of(&self, albums: &[Album], now: SystemTime) -> HashMap<Album, String> {
+    fn shown_of<'a>(
+        &self,
+        albums: impl IntoIterator<Item = &'a Album>,
+        now: SystemTime,
+    ) -> HashMap<Album, String> {
         let notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         albums
-            .iter()
+            .into_iter()
             .filter_map(|album| {
                 let (at, text) = notes.get(album)?;
                 shown(*at, now).then(|| (*album, text.clone()))
@@ -222,10 +226,15 @@ fn refused(code: u16, text: &str) -> Reply {
 pub(crate) struct Rows {
     /// The page's path, which the button posts to.
     path: String,
-    /// The state of each album's job that isn't terminal.
-    states: HashMap<Album, State>,
-    /// The note on each album whose press made no job.
-    notes: HashMap<Album, String>,
+    /// Each album's job that isn't terminal, and the note on its last press, when shown.
+    shown: HashMap<Album, Shown>,
+}
+
+/// What one album's row shows besides the button.
+#[derive(Default)]
+struct Shown {
+    state: Option<State>,
+    note: Option<String>,
 }
 
 impl Rows {
@@ -247,37 +256,48 @@ impl Rows {
         if config.downloads.is_none() {
             return Ok(None);
         }
-        let mut releases = Vec::new();
+        let mut releases = HashMap::new();
         for album in albums {
-            let key = album.scored.candidate.kind_id();
             if let Some(release) = list.download_release(album).map_err(|e| e.to_string())? {
                 let release = i64::try_from(release).map_err(|e| e.to_string())?;
-                releases.push((key, release));
+                releases.insert(album.scored.candidate.kind_id(), release);
             }
         }
-        let ids: Vec<i64> = releases.iter().map(|&(_, release)| release).collect();
+        let ids: Vec<i64> = releases.values().copied().collect();
         let active = Downloads::active(&config.data_dir, &ids).map_err(|e| e.to_string())?;
-        let states = releases
-            .iter()
-            .filter_map(|(key, release)| Some((*key, *active.get(release)?)))
+        let mut shown: HashMap<Album, Shown> = presses
+            .shown_of(releases.keys(), clock.now())
+            .into_iter()
+            .map(|(album, note)| {
+                (
+                    album,
+                    Shown {
+                        state: None,
+                        note: Some(note),
+                    },
+                )
+            })
             .collect();
-        let keys: Vec<Album> = releases.iter().map(|&(key, _)| key).collect();
-        Ok(Some(Self {
-            path,
-            states,
-            notes: presses.shown_of(&keys, clock.now()),
-        }))
+        for (album, release) in releases {
+            if let Some(&state) = active.get(&release) {
+                shown.entry(album).or_default().state = Some(state);
+            }
+        }
+        Ok(Some(Self { path, shown }))
     }
 
     /// What `album`'s row shows at its right: its job's state, or the button; and the note
     /// on its last press, if one is shown.
     pub(crate) fn of(&self, album: &Listed) -> String {
         let key = album.scored.candidate.kind_id();
-        let note = self.notes.get(&key).map_or_else(String::new, |text| {
-            format!("<span class=\"note\">{}</span>", escape(text))
-        });
-        let action = match self.states.get(&key) {
-            Some(&state) => {
+        let shown = self.shown.get(&key);
+        let note = shown
+            .and_then(|shown| shown.note.as_deref())
+            .map_or_else(String::new, |text| {
+                format!("<span class=\"note\">{}</span>", escape(text))
+            });
+        let action = match shown.and_then(|shown| shown.state) {
+            Some(state) => {
                 let look = match state {
                     State::Failed(_) => Badge::Failed,
                     State::NotFound => Badge::Quiet,
