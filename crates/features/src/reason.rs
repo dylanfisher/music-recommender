@@ -66,7 +66,8 @@ pub fn words(connection: &Connection) -> String {
 }
 
 /// `named`'s name, or its kind and id when the catalog has no name for it.
-pub(crate) fn name(named: &Named, kind: &str) -> String {
+#[must_use]
+pub fn name(named: &Named, kind: &str) -> String {
     name_or_id(named.id, named.name.as_deref(), kind)
 }
 

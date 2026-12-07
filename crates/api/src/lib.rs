@@ -1,7 +1,7 @@
 //! The HTTP API the player talks to: a small HTTP/1.1 server on `std::net` (ADR 0008), the
 //! bearer-token check, size caps on what it reads, and the routes in `docs/api.md`; and the
 //! owner's status page, `GET /status`, open without a sign-in (ADR 0031), with its backup
-//! settings page and forms (ADR 0040). The downloads'
+//! settings page and forms (ADR 0040) and its recommendations page (ADR 0044). The downloads'
 //! job shape and snapshot reader are public for the commands, which print and read the same
 //! JSON.
 //!
@@ -34,6 +34,7 @@ mod form;
 mod page;
 mod profile;
 mod recommendations;
+mod recommendations_page;
 mod rediscover;
 mod reply;
 mod request;

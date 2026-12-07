@@ -1,0 +1,378 @@
+//! `GET /status/recommendations` over real `TcpStream`s on `127.0.0.1`, against the sources
+//! crate's fixture set imported and scored as `profile load` scores it: the stored list's
+//! albums, each linked to Discogs, in the order `POST /v1/recommendations` gives them; the
+//! escaping; the states with no list; and which requests take the page's path.
+
+#[path = "support/client.rs"]
+mod client;
+#[path = "../../features/tests/support/clock.rs"]
+mod clock;
+#[path = "../../config/tests/support/setup.rs"]
+mod support;
+
+use std::fs;
+use std::io::Write as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use client::{bearer, fetch, get_with, post, post_with, send};
+use clock::FakeClock;
+use features::import;
+use features::list::SeedSlots;
+use features::profile::{self, Album, Profile};
+use features::rescore::{self, Requests};
+use features::status::{Community, Tier, Values};
+use serde_json::json;
+
+const PATH: &str = "/status/recommendations";
+const HTML: &str = "text/html; charset=utf-8";
+
+/// A title holding every character the page has to escape.
+const HOSTILE: &str = r#"<script>alert(1)</script> "double" 'single' & more"#;
+
+/// A config for `test` with the fixture set in its dumps folder, and its file's path. With
+/// `title`, release 2003's title is rewritten to it in a copy of the releases dump, and the
+/// set's CHECKSUM to match.
+fn config_file(test: &str, title: Option<&str>) -> PathBuf {
+    let dir = support::fresh_dir("recommendations-page", test);
+    let (path, _) = support::write_config(&dir);
+    let dumps = dir.join("discogs");
+    fs::create_dir_all(&dumps).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sources/tests/fixtures/dumps");
+    for entry in fs::read_dir(fixtures).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), dumps.join(entry.file_name())).unwrap();
+    }
+    if let Some(title) = title {
+        retitle(&dumps, title);
+    }
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(format!("[dumps]\ndir = \"{}\"\n", dumps.display()).as_bytes())
+        .unwrap();
+    path
+}
+
+/// Rewrites release 2003's title in the releases dump in `dumps` to `title`, through the
+/// system's `gzip` and `shasum`, as the generated set is written: the tests have neither.
+fn retitle(dumps: &Path, title: &str) {
+    let name = "discogs_20000101_releases.xml.gz";
+    let file = dumps.join(name);
+    let xml = Command::new("gzip").arg("-dc").arg(&file).output().unwrap();
+    assert!(xml.status.success());
+    let xml = String::from_utf8(xml.stdout).unwrap();
+    let escaped = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
+    let old = "<title>Produced Album</title>";
+    assert_eq!(xml.matches(old).count(), 1);
+    let xml = xml.replace(old, &format!("<title>{escaped}</title>"));
+    let mut gzip = Command::new("gzip")
+        .arg("-c")
+        .stdin(Stdio::piped())
+        .stdout(fs::File::create(&file).unwrap())
+        .spawn()
+        .unwrap();
+    gzip.stdin
+        .take()
+        .unwrap()
+        .write_all(xml.as_bytes())
+        .unwrap();
+    assert!(gzip.wait().unwrap().success());
+    let sum = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(sum.stdout).unwrap();
+    let checksum = dumps.join("discogs_20000101_CHECKSUM.txt");
+    let lines: String = fs::read_to_string(&checksum)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.ends_with(name) {
+                format!("{}  {name}\n", &sum[..64])
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    fs::write(checksum, lines).unwrap();
+}
+
+/// A library album of one track by `artist`, titled `title`, tagged with `release_id`.
+fn album(artist: &str, title: &str, release_id: u64) -> Album {
+    Album {
+        artist: artist.to_string(),
+        title: title.to_string(),
+        track_count: 1,
+        durations: vec![180],
+        catalog_numbers: Vec::new(),
+        barcodes: Vec::new(),
+        discogs_release_id: Some(release_id),
+        plays: 3,
+        loved: 0,
+        rating: None,
+        key: format!("{release_id}"),
+        last_played: None,
+        skips: 0,
+    }
+}
+
+/// Cora Seed's 2001 and Ann Example's 1003, the seeds of the features tests.
+fn seeds() -> Profile {
+    Profile {
+        albums: vec![
+            album("Cora Seed", "Seed Album", 2001),
+            album("Ann Example", "Untitled", 1003),
+        ],
+    }
+}
+
+/// How far a test's setup goes.
+#[derive(PartialEq, PartialOrd)]
+enum Setup {
+    /// A config and nothing else.
+    Nothing,
+    /// The fixture set imported.
+    Catalog,
+    /// And the seeds kept as the profile.
+    Profile,
+    /// And the whole library's list scored.
+    Scored,
+}
+
+/// A server for `test` set up as far as `setup`, its clock, and its data directory.
+fn server(test: &str, setup: &Setup, title: Option<&str>) -> (SocketAddr, Arc<FakeClock>, PathBuf) {
+    let path = config_file(test, title);
+    let config = config::load(&path).unwrap();
+    if *setup >= Setup::Catalog {
+        import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
+    }
+    if *setup >= Setup::Profile {
+        profile::keep(&seeds(), &config.data_dir).unwrap();
+    }
+    if *setup >= Setup::Scored {
+        rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
+    }
+    let data_dir = config.data_dir.clone();
+    let clock = Arc::new(FakeClock::new());
+    let addr = client::serve_slots(
+        config,
+        api::LIMITS,
+        clock.clone(),
+        Requests::default(),
+        SeedSlots::new(api::SEED_REQUESTS),
+    );
+    (addr, clock, data_dir)
+}
+
+/// The page, which must be a 200.
+fn page(addr: SocketAddr) -> String {
+    let page = fetch(addr, &get_with(PATH, &[]));
+    assert_eq!(page.status, 200, "{page:?}");
+    assert_eq!(page.header("content-type"), Some(HTML));
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    page.body
+}
+
+/// The card `id` of `page`, from its start to its end.
+fn card<'a>(page: &'a str, id: &str) -> &'a str {
+    let start = page
+        .find(&format!("<section class=\"card\" id=\"{id}\">"))
+        .unwrap_or_else(|| panic!("no card {id}\n{page}"));
+    let end = start + page[start..].find("</section>").unwrap();
+    &page[start..end]
+}
+
+/// The Discogs links in `html`, in order, as (kind, id).
+fn links(html: &str) -> Vec<(String, u64)> {
+    html.split("<a href=\"https://www.discogs.com/")
+        .skip(1)
+        .map(|rest| {
+            let (path, _) = rest.split_once('"').unwrap();
+            let (kind, id) = path.split_once('/').unwrap();
+            (kind.to_string(), id.parse().unwrap())
+        })
+        .collect()
+}
+
+/// The kinds and ids of the library list's albums by `POST /v1/recommendations`, with
+/// `missing` and at most `limit`.
+fn listed(addr: SocketAddr, missing: bool, limit: usize) -> Vec<(String, u64)> {
+    let body = json!({"list": "library", "show": "albums", "missing": missing, "limit": limit});
+    let reply = send(addr, &post("/v1/recommendations", &body.to_string()));
+    assert_eq!(reply.body["ok"], true, "{reply:?}");
+    reply.body["albums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|album| {
+            (
+                album["kind"].as_str().unwrap().to_string(),
+                album["id"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn shows_the_list_s_albums_in_its_order_each_linked_to_discogs() {
+    let (addr, _, data_dir) = server("list", &Setup::Scored, None);
+    let mut db = Community::open(&data_dir).unwrap();
+    db.queue_releases(&[2003], Tier::Ratings).unwrap();
+    let values = Values {
+        rating_average: 4.25,
+        rating_count: 87,
+        have: 1203,
+        want: 340,
+        num_for_sale: Some(12),
+        lowest_price: None,
+    };
+    db.record(2003, values, "{}", 1_794_060_000).unwrap();
+    drop(db);
+    let body = page(addr);
+    assert!(body.starts_with("<!doctype html>"), "{body}");
+    assert!(
+        body.contains(
+            "<a href=\"/status/recommendations\" aria-current=\"page\">Recommendations</a>"
+        ),
+        "{body}"
+    );
+    // It has nothing to fill in and nothing that changes, so it doesn't reload itself.
+    assert!(!body.contains("http-equiv"), "{body}");
+    assert!(!body.contains("<form"), "{body}");
+    assert!(!body.contains(support::PLAYER_TOKEN), "{body}");
+
+    let list = card(&body, "list");
+    let expected = listed(addr, false, 100);
+    assert_ne!(expected.len(), 0);
+    assert_eq!(links(list), expected, "{list}");
+    // A master links to its master page, a release without one to its release page.
+    for html in [
+        "<a href=\"https://www.discogs.com/master/100\">First Album</a>",
+        "<a href=\"https://www.discogs.com/release/2003\">Produced Album</a>",
+    ] {
+        assert!(list.contains(html), "{html}\n{list}");
+    }
+    // Gus Other's 2003: its rank, artists, year, label, styles, values and reasons.
+    let gus = list
+        .split("<li>")
+        .find(|row| row.contains("/release/2003\""))
+        .unwrap();
+    for text in [
+        "Gus Other",
+        "2001",
+        "Seed Records",
+        "Made-Up Common",
+        "rated 4.25 by 87",
+        "1203 have",
+        "340 want",
+        "Producer: Dee Producer, Producer on 1 album you have",
+    ] {
+        assert!(gus.contains(text), "{text}\n{gus}");
+    }
+    // An album without values shows none.
+    let band = list
+        .split("<li>")
+        .find(|row| row.contains("/master/100\""))
+        .unwrap();
+    assert!(!band.contains("rated"), "{band}");
+    assert!(band.contains("The Made-Up Band"), "{band}");
+}
+
+#[test]
+fn escapes_text_from_the_catalog() {
+    let (addr, _, _) = server("escaped", &Setup::Scored, Some(HOSTILE));
+    let body = page(addr);
+    let escaped = "&lt;script&gt;alert(1)&lt;/script&gt; &quot;double&quot; &#39;single&#39; \
+                   &amp; more";
+    assert!(
+        body.contains(&format!(
+            "<a href=\"https://www.discogs.com/release/2003\">{escaped}</a>"
+        )),
+        "{body}"
+    );
+    assert!(!body.contains("<script>"), "{body}");
+    assert!(!body.contains("'single'"), "{body}");
+}
+
+#[test]
+fn says_why_there_is_no_list_and_changes_nothing() {
+    let cases = [
+        (Setup::Nothing, "No catalog", "no catalog yet"),
+        (Setup::Catalog, "No profile", "no profile kept yet"),
+        (
+            Setup::Profile,
+            "Not scored yet",
+            "no list of the whole library yet",
+        ),
+    ];
+    for (n, (setup, title, words)) in cases.into_iter().enumerate() {
+        let (addr, _, data_dir) = server(&format!("state-{n}"), &setup, None);
+        let before = support::files(&data_dir);
+        let body = page(addr);
+        assert!(
+            body.contains(&format!("<h2>{title}</h2>")),
+            "{title}\n{body}"
+        );
+        assert!(body.contains(words), "{words}\n{body}");
+        assert!(!body.contains("id=\"list\""), "{body}");
+        assert_eq!(support::files(&data_dir), before, "{title}");
+    }
+    // A profile changed since the list was scored, with no rebuild running.
+    let (addr, _, data_dir) = server("out-of-date", &Setup::Scored, None);
+    let mut changed = seeds();
+    changed.albums[0].plays += 1;
+    profile::keep(&changed, &data_dir).unwrap();
+    let before = support::files(&data_dir);
+    let body = page(addr);
+    assert!(body.contains("<h2>Out of date</h2>"), "{body}");
+    assert!(body.contains("no rebuild is running"), "{body}");
+    assert_eq!(support::files(&data_dir), before);
+}
+
+#[test]
+fn viewing_the_page_writes_nothing() {
+    let (addr, _, data_dir) = server("read-only", &Setup::Scored, None);
+    let before = support::files(&data_dir);
+    page(addr);
+    assert_eq!(support::files(&data_dir), before);
+}
+
+#[test]
+fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
+    let (addr, _, _) = server("others", &Setup::Nothing, None);
+    // A POST is a POST like any other: the bearer first, then no route.
+    let reply = send(addr, &post_with(PATH, &[], "{}"));
+    assert_eq!(reply.status, 401, "{reply:?}");
+    assert_eq!(send(addr, &post(PATH, "{}")).status, 404);
+    // The path is matched whole.
+    for path in [
+        "/status/recommendations/",
+        "/status/recommendations?x",
+        "/status/recommendations/x",
+    ] {
+        let reply = send(addr, &get_with(path, &[&bearer()]));
+        assert_eq!(reply.status, 405, "{path}: {reply:?}");
+        assert_eq!(reply.code(), "method_not_allowed");
+        assert_eq!(reply.header("allow"), Some("POST"), "{path}");
+    }
+    for method in ["HEAD", "PUT", "DELETE"] {
+        let raw = format!("{method} {PATH} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let reply = send(addr, raw.as_bytes());
+        assert_eq!(reply.status, 405, "{method}: {reply:?}");
+        assert_eq!(reply.header("allow"), Some("GET"), "{method}");
+    }
+    let with_body = get_with(PATH, &["Content-Length: 2"]);
+    let reply = send(addr, &[with_body, b"{}".to_vec()].concat());
+    assert_eq!(reply.status, 400, "{reply:?}");
+    assert_eq!(reply.code(), "bad_request");
+}

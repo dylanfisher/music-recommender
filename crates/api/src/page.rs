@@ -2,7 +2,7 @@
 //! pieces every page is written from. The look is shadcn/ui's, in hand-written CSS inline
 //! in each page, with no JavaScript and nothing fetched (ADR 0021).
 
-use crate::{backup, status};
+use crate::{backup, recommendations_page, status};
 
 /// The stylesheet, inline in every page.
 const CSS: &str = include_str!("page.css");
@@ -18,11 +18,12 @@ const NAME: &str = "music-recommender";
 pub(crate) enum Tab {
     Status,
     Backups,
+    Recommendations,
 }
 
 impl Tab {
     /// The tabs in the order they show.
-    const ALL: [Self; 2] = [Self::Status, Self::Backups];
+    const ALL: [Self; 3] = [Self::Status, Self::Backups, Self::Recommendations];
 
     /// The tab's name, in the navigation and the page's title. The backups' card on the
     /// status page is titled with its tab's name too.
@@ -30,6 +31,7 @@ impl Tab {
         match self {
             Self::Status => "Status",
             Self::Backups => "Backups",
+            Self::Recommendations => "Recommendations",
         }
     }
 
@@ -37,6 +39,7 @@ impl Tab {
         match self {
             Self::Status => status::PATH,
             Self::Backups => backup::PATH,
+            Self::Recommendations => recommendations_page::PATH,
         }
     }
 }

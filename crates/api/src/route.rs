@@ -12,8 +12,8 @@ use serde_json::{Map, Value};
 use crate::reply::{Refusal, Reply};
 use crate::request::Request;
 use crate::{
-    Limits, backup, community, downloads, feedback, profile, recommendations, rediscover, status,
-    sync_status, threads, token,
+    Limits, backup, community, downloads, feedback, profile, recommendations, recommendations_page,
+    rediscover, status, sync_status, threads, token,
 };
 
 /// A route at a path of its own, outside the downloads prefix.
@@ -114,10 +114,10 @@ pub(crate) fn answer(
     counted: &Counted,
 ) -> Reply {
     if request.page {
-        return if request.path == backup::PATH {
-            backup::page(config)
-        } else {
-            status::answer(config, clock, counted)
+        return match request.path.as_str() {
+            backup::PATH => backup::page(config),
+            recommendations_page::PATH => recommendations_page::answer(config, clock),
+            _ => status::answer(config, clock, counted),
         };
     }
     if backup::is_form(&request.path) {

@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
 use std::time::Instant;
 
 use crate::reply::Refusal;
-use crate::{backup, status};
+use crate::{backup, recommendations_page, status};
 
 /// The method every route takes but the pages.
 pub(crate) const METHOD: &str = "POST";
@@ -15,7 +15,7 @@ pub(crate) const METHOD: &str = "POST";
 const PAGE_METHOD: &str = "GET";
 
 /// The paths a GET reaches, each matched whole.
-const PAGES: [&str; 2] = [status::PATH, backup::PATH];
+pub(crate) const PAGES: [&str; 3] = [status::PATH, backup::PATH, recommendations_page::PATH];
 
 /// The longest request line or header line, in bytes.
 const MAX_LINE: usize = 8 * 1024;
@@ -255,11 +255,11 @@ pub(crate) fn read(
     })
 }
 
-/// The methods `path` takes, for `Allow`: the status page GET, the backup settings page GET
-/// and its form's POST, every other path POST.
+/// The methods `path` takes, for `Allow`: the status and recommendations pages GET, the
+/// backup settings page GET and its form's POST, every other path POST.
 fn allowed(path: &str) -> &'static str {
     match path {
-        status::PATH => PAGE_METHOD,
+        status::PATH | recommendations_page::PATH => PAGE_METHOD,
         backup::PATH => "GET, POST",
         _ => METHOD,
     }

@@ -115,6 +115,10 @@ tbody tr:hover { background: var(--hover); }
 .rows li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .rows .meta { color: var(--muted-foreground); font-size: 0.8125rem; text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; }
 
+/* Lists of albums */
+.album { flex: 1 1 18rem; min-width: 0; display: grid; gap: 0.125rem; overflow-wrap: anywhere; }
+.album .reason { color: var(--muted-foreground); font-size: 0.8125rem; }
+
 /* Alert */
 .alert { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem 1rem; display: grid; gap: 0.125rem; background: var(--card); }
 .alert strong { font-weight: 500; }

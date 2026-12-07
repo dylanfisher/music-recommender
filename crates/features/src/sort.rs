@@ -59,7 +59,8 @@ impl Sort {
 
 /// The values a stored row holds: a fetched release's, or a failed one's from an earlier
 /// fetch.
-pub(crate) fn values(stored: &Stored) -> Option<Values> {
+#[must_use]
+pub fn values(stored: &Stored) -> Option<Values> {
     match stored {
         Stored::Fetched { values, .. } => Some(*values),
         Stored::Failed { values, .. } => *values,
