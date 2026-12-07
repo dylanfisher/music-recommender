@@ -949,26 +949,26 @@ lock held past the first run's return is the cause to look for.
 
 ### 17. What was played lately
 
-A profile holds each album's plays to date, not when they happened, and the service replaces
-the kept profile whole, so it can't tell this month's listening from last year's. Recording
-what each new profile adds gives the history without a change to the player. Decisions go in
-ADR 0045.
+Result (2026-12-06, [ADR 0045](decisions/0045-what-was-played-lately.md)): when a profile is
+kept, each album's rise in plays and skips since the profile before it is written with the UTC
+day to `history.sqlite`, told from profile to profile by its `key`; the backup takes the file.
+The lately list is scored on every rebuild from the albums played in the last 30 days, each
+weighed by its plays in them over its track count, a newer day counting more, and an album
+with only a `last_played` in the days counting one listen; it is kept in `lately.sqlite` with
+the count of albums played. It is the first section of the recommendations pages,
+`/status/recommendations/lately`, its reasons saying "played lately". No `/v1` shape changed.
+A history that can't be opened doesn't stop a profile being kept, and a lately list that
+fails doesn't fail the library's rebuild or the other cards. Keeping a profile is 5 ms slower,
+against 50 ms; the lately list scores in 1.07 s on the generated 1M releases with 200 albums
+played, against 30 s; the Lately page takes 8 ms and the overview 42 ms. The gate: two
+`/code-review high` rounds, one important finding and five nits, then one important and six
+nits, all fixed; one cleanup review, four applied and four recorded as kept.
 
-- [ ] **17.1 The history.** When a profile is kept, each album's rise in plays and skips since
-      the profile before it is written with the day, in a database of its own in `catalog`. A
-      fall (a reset in the player) records nothing. The first profile records nothing. How an
-      album is told from one profile to the next (its key, or its release) follows what
-      ADRs 0025 and 0034 say of the key. The backup takes the new database.
-- [ ] **17.2 The lately list.** A list scored from the albums listened to in the last 30 days,
-      each weighed by its listens in them (phase 15's listens), a newer day counting more;
-      an album whose `last_played` is in the 30 days and has no recorded rise counts one
-      listen, so the list starts before the history does. Scored on the rebuild's thread when
-      a profile is kept, and kept on disk as the seed lists are.
-- [ ] **17.3 On the page.** The lately list's first 25 albums at the top of phase 16's page,
-      each reason naming what was played; when nothing was played in the 30 days, one line
-      that says so. The status page's Scores section shows the history's days and albums.
-- [ ] **Budgets:** keeping a profile no more than 50 ms slower; the lately list scored in
-      under 30 s on the generated 1M releases with 200 albums played.
+Deferred: the lately list is scored only on a rebuild, so with no new profile it stays as of
+the day it was scored; no test proves the history's lock stops two keeps at once counting a
+play twice; `history.rs` is the third copy of the small database's open and failure code
+(`feedback`, `not_now`).
+
 - [ ] **Checkpoint (owner):** after a week of listening, judge the lately list.
 
 ### 18. The recommendations page's sub-pages
@@ -1016,6 +1016,9 @@ in ADR 0047. Built after phases 17 and 18.
 
 ## Waiting on the owner
 
+- **Phase 17 checkpoint:** after a week of listening, judge the lately list on
+  `/status/recommendations/lately`; the history starts with the first profile kept after the
+  install.
 - **Phase 18 checkpoint:** open the recommendations overview and each sub-page from each Mac,
   macOS 12's Safari included, and see the Discogs links open in a new tab.
 - **Phase 16 checkpoint:** open `/status/recommendations` from each Mac, macOS 12's Safari
