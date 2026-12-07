@@ -131,6 +131,12 @@ the top 500, median rank.
   they follow the listens with the lists.
 - The service rebuilds the stored list at its next start after a redeploy, since
   `score::VERSION` rose; the seed lists kept on disk are recomputed the same way.
-- `profile load`'s time wasn't measured on the real library: it writes the kept profile
-  and the scores, and the measuring here was read-only. Its rebuild scores the same seeds
-  with weights that cost no more to compute.
+- **No single album dominates.** Measured on the owner's profile on 2026-12-06 with the
+  values kept: 3,969 tagged seeds, 1,748 of them played. The heaviest seed weighs 15.0
+  (1,513 plays over 7 tracks) and holds 0.5% of the seeds' total weight; the top 10 hold
+  2.6%, the top 50 8.2% and the top 200 21.7%; the unplayed seeds together hold 17.1%. So
+  neither the mean a score scales the weights by (ADR 0026) nor the sweep's artist
+  priorities lean on one album, and the listens need no cap.
+- `profile load`'s budget wasn't measured by the builder: it writes the kept profile and
+  the scores, and the measuring here was read-only. Its rebuild scores the same seeds with
+  weights that cost no more to compute. The orchestrator measures it at install.
