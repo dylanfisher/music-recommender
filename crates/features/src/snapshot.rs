@@ -23,15 +23,11 @@ use sources::discogs::pacing::{OURS_SPAN, Pacer};
 
 use crate::candidate::Candidate;
 use crate::clock::Clock;
-use crate::download::{NewJob, Policy, Release, Source, Track};
+use crate::download::{MAX_TRACKS, NewJob, Policy, Release, Source, Track};
 use crate::sync::REQUESTS_SPAN;
 
 /// The policy a job queued from the recommendations takes: the owner's library is FLAC.
 const POLICY: Policy = Policy::Flac;
-
-/// The most tracks a tracklist sends, as `create` takes it and the player caps it
-/// (`ReleaseSnapshot.trackCap`).
-const TRACK_CAP: usize = 500;
 
 /// Limits on a reply, which is input from the network, as the player's `ApiLimits`: the rows
 /// of the whole tracklist, sub-tracks included; how deep sub-tracks nest; and the characters
@@ -49,7 +45,7 @@ pub enum Unfit {
     /// A tracklist with a track that has no position, or two with the same one, so the
     /// service couldn't say which file is which track.
     Positions(u64),
-    /// A tracklist of no tracks or more than `TRACK_CAP`.
+    /// A tracklist of no tracks or more than `MAX_TRACKS`.
     TrackCount(u64, usize),
     /// A reply past a limit, or for another release. Holds what was wrong.
     Malformed(u64, String),
@@ -65,7 +61,7 @@ impl fmt::Display for Unfit {
             ),
             Self::TrackCount(id, count) => write!(
                 f,
-                "release {id} has {count} tracks; a download takes 1 to {TRACK_CAP}"
+                "release {id} has {count} tracks; a download takes 1 to {MAX_TRACKS}"
             ),
             Self::Malformed(id, problem) => {
                 write!(
@@ -272,7 +268,7 @@ pub fn snapshot(release_id: u64, reply: &Tracklist) -> Result<(Release, Vec<Vec<
         .flatten();
     let mut tracklists = Vec::new();
     for flattening in flattenings(&tracks) {
-        if !(1..=TRACK_CAP).contains(&flattening.len()) {
+        if !(1..=MAX_TRACKS).contains(&flattening.len()) {
             return Err(Unfit::TrackCount(release_id, flattening.len()));
         }
         let positions = positions(&flattening).ok_or(Unfit::Positions(release_id))?;
@@ -471,7 +467,7 @@ fn non_empty(text: &str) -> Result<Option<String>, String> {
 mod tests {
     use sources::discogs::api::{Credit, Row, Tracklist};
 
-    use super::{MAX_DEPTH, TRACK_CAP, Unfit, snapshot};
+    use super::{MAX_DEPTH, MAX_TRACKS, Unfit, snapshot};
     use crate::download::{Release, Track};
 
     /// A row as the reply has it; `""` for an empty position or duration.
@@ -628,10 +624,10 @@ mod tests {
     #[test]
     fn a_tracklist_of_none_or_too_many_tracks_is_refused() {
         assert_eq!(tracklists(Vec::new()), Err(Unfit::TrackCount(7, 0)));
-        let many: Vec<Row> = (1..=TRACK_CAP + 1)
+        let many: Vec<Row> = (1..=MAX_TRACKS + 1)
             .map(|n| row(&n.to_string(), "Song", "1:00"))
             .collect();
-        assert_eq!(tracklists(many), Err(Unfit::TrackCount(7, TRACK_CAP + 1)));
+        assert_eq!(tracklists(many), Err(Unfit::TrackCount(7, MAX_TRACKS + 1)));
     }
 
     #[test]

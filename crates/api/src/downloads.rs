@@ -8,17 +8,16 @@ use std::time::SystemTime;
 use config::Config;
 use features::clock::unix_seconds;
 use features::download::{
-    Downloads, Event, Handoff, Hold, Job, NewJob, Policy, Refusal as Refused, Release, Source,
-    Stage, State, Tagging, TaggingStatus, Track, Upgrade,
+    Downloads, Event, Handoff, Hold, Job, MAX_TRACKS, NewJob, Policy, Refusal as Refused, Release,
+    Source, Stage, State, Tagging, TaggingStatus, Track, Upgrade,
 };
 use serde_json::{Map, Value, json};
 
 use crate::body::{BODY, array, bad, integer, internal, object, only, required, string, strings};
 use crate::reply::{Refusal, Reply};
 
-/// A snapshot has one or two tracklists of 1 to 500 tracks.
+/// A snapshot has one or two tracklists of 1 to `MAX_TRACKS` tracks.
 const MAX_TRACKLISTS: usize = 2;
-const MAX_TRACKS: usize = 500;
 /// An upgrade replaces 1 to 500 old files.
 const MAX_OLD_PATHS: usize = 500;
 /// A machine's name is 1 to 64 characters.

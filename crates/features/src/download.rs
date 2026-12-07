@@ -22,7 +22,7 @@ use catalog::error::DatabaseError;
 // The store's types, for the API and the commands, which reach the store through here.
 pub use catalog::download::{
     Candidate, CandidateFile, Chosen, Downloads, Event, File, Format, Handoff, Hold, Job, Listing,
-    NewJob, Policy, Progress, Refusal, Release, Search, Source, Stage, State, Tagging,
+    MAX_TRACKS, NewJob, Policy, Progress, Refusal, Release, Search, Source, Stage, State, Tagging,
     TaggingStatus, Track, Upgrade,
 };
 use config::Config;

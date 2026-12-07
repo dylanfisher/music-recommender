@@ -609,6 +609,10 @@ pub struct Upgrade {
     pub old_paths: Vec<String>,
 }
 
+/// The most tracks a snapshot's tracklist holds, as `create` takes it and the player caps it
+/// (`ReleaseSnapshot.trackCap`).
+pub const MAX_TRACKS: usize = 500;
+
 /// A job as `create` takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewJob {
