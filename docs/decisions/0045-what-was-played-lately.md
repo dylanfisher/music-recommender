@@ -73,9 +73,12 @@ history has to come from the profiles the player already posts.
   is still excluded, and the missing albums are other albums of the played albums' artists.
 - **Scored on the rebuild's thread,** after the library's list and under the scores' lock,
   each time the rebuild runs (a profile kept, an import, `serve`'s start, `profile load`).
-  Its inputs are the library list's with the seeds' release ids and weights folded into the
-  profile digest; the weights change with the day, so a rebuild on a new day scores it again,
-  and one on the same day with the same plays writes nothing.
+  Its inputs are the library list's with the seeds' release ids and weights, and each played
+  album's artist and release id, folded into the profile digest. The missing albums' scope is
+  read from every played album, untagged ones included, as the library list's is read from
+  every library album, so an untagged album entering or leaving the 30 days scores it again
+  even when the seeds are the same. The weights change with the day, so a rebuild on a new
+  day scores it again, and one on the same day with the same plays writes nothing.
 - **A lately list that fails doesn't undo the library's.** The rebuild returns the library's
   summary inside the error (`RescoreError::Lately`), which counts as built: `serve` logs the
   summary and the error and doesn't retry, and `profile load` prints the summary and exits

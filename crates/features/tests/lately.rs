@@ -129,6 +129,32 @@ fn the_same_day_scores_nothing_again_and_the_next_day_scores_again() {
 }
 
 #[test]
+fn an_untagged_album_played_the_same_day_scores_the_list_again_for_its_artist() {
+    let config = config("scope");
+    let clock = FakeClock::new();
+    let played = tagged(2001, 3);
+    let untagged = catalog_support::album("Untagged Artist", "Untagged Album", None, 4);
+    keep(&config, &clock, &[played.clone(), untagged.clone()]);
+    let more = Album {
+        plays: 5,
+        ..played.clone()
+    };
+    keep(&config, &clock, &[more.clone(), untagged.clone()]);
+    run(&config, &clock);
+    let (_, first) = lately(&config);
+    // Only its last play changes, which the library's list doesn't read: the seeds are the
+    // same, but the missing albums' artists aren't.
+    let heard = Album {
+        last_played: Some(clock.seconds() - 60),
+        ..untagged
+    };
+    keep(&config, &clock, &[more, heard]);
+    let lines = run(&config, &clock);
+    assert!(lines[0].starts_with("lately: computed"), "{lines:?}");
+    assert_ne!(lately(&config).1.inputs, first.inputs);
+}
+
+#[test]
 fn an_album_last_played_lately_is_a_seed_before_the_history_has_a_rise() {
     let config = config("last-played");
     let clock = FakeClock::new();

@@ -126,7 +126,8 @@ pub fn read<'a>(
 
 /// Scores the lately list from `profile`'s albums played lately and keeps it, unless the one
 /// kept was scored from the same: `inputs` are the library list's, and the lately list's
-/// add the seeds' weights, which change with the day. With no album played that is a seed,
+/// add the seeds' weights, which change with the day, and the played albums' artists and
+/// releases, which its missing albums' scope is read from. With no album played that is a seed,
 /// the list kept is empty. Called on the rebuild's thread, under the scores' lock; says what
 /// it did on `log`.
 ///
@@ -150,11 +151,19 @@ pub(crate) fn rescore(
             played.album.discogs_release_id.map(|id| (id, weight))
         })
         .collect();
+    // The seeds and their weights, and what the missing albums' scope reads of every album
+    // played, untagged ones included, as the library's list takes its scope from every
+    // library album.
     let mut lines: Vec<String> = weighed
         .iter()
-        .map(|(id, weight)| format!("{id} {weight:?}"))
+        .map(|(id, weight)| format!("seed {id} {weight:?}"))
+        .chain(played.iter().map(|played| {
+            let album = played.album;
+            format!("scope {:?} {:?}", album.artist, album.discogs_release_id)
+        }))
         .collect();
     lines.sort_unstable();
+    lines.dedup();
     let inputs = Inputs {
         profile_digest: digest(&format!("{}\n{}", inputs.profile_digest, lines.join("\n"))),
         ..inputs.clone()
