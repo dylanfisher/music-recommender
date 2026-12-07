@@ -21,7 +21,8 @@ use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use client::{NEW_TAB, Page, bearer, fetch, get_with, post, post_with, send};
@@ -1010,6 +1011,54 @@ fn a_press_that_makes_no_job_shows_its_reason_on_the_row_after_the_303() {
     let body = page(addr, PATH);
     assert!(!row(&body, "release/2003").contains("note"), "{body}");
     assert!(row(&body, "release/2003").contains(&button(PATH, "release/2003")));
+}
+
+#[test]
+fn a_press_while_another_is_being_queued_is_answered_at_once_with_a_note_on_its_row() {
+    // Discogs holds its reply for 2003 until the test lets it go.
+    let (arrived, arrivals) = mpsc::channel();
+    let (open, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let discogs = Stub::start(move |request| {
+        let id = request.release_id();
+        if id == 2003 {
+            arrived.send(()).unwrap();
+            gate.lock().unwrap().recv().unwrap();
+        }
+        stub::reply(
+            200,
+            &[],
+            &INDEX_TRACK_JSON.replacen("\"id\": 5151", &format!("\"id\": {id}"), 1),
+        )
+    });
+    let (addr, _, _) = downloads_server("one-press", &discogs);
+    let first = thread::spawn(move || press(addr, RECOMMENDED, "release/2003"));
+    arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
+    // While 2003 is being queued, another press is a 303 at once, asks Discogs nothing, and
+    // says on its row to press again.
+    let second = press(addr, RECOMMENDED, "master/100");
+    assert_eq!(second.status, 303, "{second:?}");
+    let body = page(addr, RECOMMENDED);
+    let master = row(&body, "master/100");
+    assert!(
+        master
+            .contains("<span class=\"note\">another download is being queued; press again</span>"),
+        "{master}"
+    );
+    assert!(
+        master.contains(&button(RECOMMENDED, "master/100")),
+        "{master}"
+    );
+    open.send(()).unwrap();
+    assert_eq!(first.join().unwrap().status, 303);
+    let asked: Vec<String> = discogs.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(asked, ["/releases/2003"]);
+    assert_eq!(jobs(addr).len(), 1);
+    // Pressed again, it queues, and its note is gone.
+    assert_eq!(press(addr, RECOMMENDED, "master/100").status, 303);
+    assert_eq!(jobs(addr).len(), 2);
+    let body = page(addr, RECOMMENDED);
+    assert!(!row(&body, "master/100").contains("note"), "{body}");
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! shows after the 303. No button while the downloads are off.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, SystemTime};
 
 use config::Config;
@@ -41,10 +41,18 @@ type Album = (Kind, u64);
 /// The notes on the albums whose press made no job, each with when it was left.
 type Notes = HashMap<Album, (SystemTime, String)>;
 
-/// What the presses share across the server's threads: the Discogs client and the notes.
+/// The note on a press that came while another was being queued.
+const BUSY: &str = "another download is being queued; press again";
+
+/// What the presses share across the server's threads: the Discogs client, the lock that
+/// lets one press at a time queue, and the notes.
 #[derive(Clone)]
 pub(crate) struct Presses {
     client: Arc<Client>,
+    /// Held by the press being queued, from the pacing's read of the sends to the job's
+    /// write, so two presses never pace from the same sends and at most one of the server's
+    /// connections waits on Discogs.
+    queuing: Arc<Mutex<()>>,
     notes: Arc<Mutex<Notes>>,
 }
 
@@ -52,6 +60,7 @@ impl Presses {
     pub(crate) fn new(client: Arc<Client>) -> Self {
         Self {
             client,
+            queuing: Arc::default(),
             notes: Arc::default(),
         }
     }
@@ -101,7 +110,8 @@ fn shown(at: SystemTime, now: SystemTime) -> bool {
 
 /// Answers a POST of the button's form to the page `view`: refused with a 403 unless it
 /// comes from a page of this server, and with a 400 while the downloads are off or for a
-/// form that isn't the button's; otherwise the press, and a 303 back to the page.
+/// form that isn't the button's; otherwise the press, one at a time, and a 303 back to the
+/// page.
 pub(crate) fn press(
     view: View,
     request: &Request,
@@ -123,9 +133,17 @@ pub(crate) fn press(
         Err(problem) => return refused(400, &problem),
     };
     let key = candidate.kind_id();
-    match queued(config, clock, presses, candidate) {
-        Ok(()) => presses.clear(key),
-        Err(why) => presses.note(key, clock.now(), why),
+    // A press while another is queued is answered at once, holding no connection while it
+    // would wait.
+    let queuing = match presses.queuing.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    match queuing.map(|_queuing| queued(config, clock, presses, candidate)) {
+        Some(Ok(())) => presses.clear(key),
+        Some(Err(why)) => presses.note(key, clock.now(), why),
+        None => presses.note(key, clock.now(), BUSY.to_string()),
     }
     let location = view.path();
     let html = format!("<p><a href=\"{}\">Continue</a></p>\n", escape(&location));
