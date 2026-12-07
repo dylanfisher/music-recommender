@@ -7,6 +7,7 @@
 //! tells a client its revisions are from another file. Every time is passed in, in seconds
 //! since the Unix epoch.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::BuildHasher;
@@ -180,6 +181,15 @@ CREATE TABLE IF NOT EXISTS meta (
 
 /// The objects `SCHEMA` creates, read once.
 static EXPECTED: sqlite::Expected = sqlite::Expected::new();
+
+/// Where the downloads database is and what it holds.
+static SPEC: sqlite::Spec<'static> = sqlite::Spec {
+    file_name: FILE_NAME,
+    lock_file: OPEN_LOCK_FILE,
+    schema: SCHEMA,
+    later: "",
+    expected: &EXPECTED,
+};
 
 /// The tables that hold a job's rows besides `job`, each keyed by `job_id`.
 const JOB_TABLES: [&str; 9] = [
@@ -890,14 +900,7 @@ impl Downloads {
     /// When `data_dir` isn't a directory, or the file can't be opened or set up.
     pub fn open(data_dir: &Path) -> Result<Self, DatabaseError> {
         let path = data_dir.join(FILE_NAME);
-        let spec = sqlite::Spec {
-            file_name: FILE_NAME,
-            lock_file: OPEN_LOCK_FILE,
-            schema: SCHEMA,
-            later: "",
-            expected: &EXPECTED,
-        };
-        let opened = sqlite::open(data_dir, &spec, sqlite::BUSY_TIMEOUT)
+        let opened = sqlite::open(data_dir, &SPEC, sqlite::BUSY_TIMEOUT)
             .map_err(|error| DatabaseError::new(NAME, &path, error.boxed()))?;
         if opened.reset {
             eprintln!(
@@ -933,6 +936,45 @@ impl Downloads {
             connection,
             epoch,
         })
+    }
+
+    /// The state of the job that isn't terminal for each of `release_ids` that has one, read
+    /// without writing: with no file, or one of another shape, none has a job. For a page
+    /// that shows albums with their downloads; each id is one lookup of the index on
+    /// `active_release`.
+    ///
+    /// # Errors
+    ///
+    /// When `data_dir` isn't a directory, or the file can't be opened or read.
+    pub fn active(
+        data_dir: &Path,
+        release_ids: &[i64],
+    ) -> Result<HashMap<i64, State>, DatabaseError> {
+        let path = data_dir.join(FILE_NAME);
+        let reading = sqlite::open_read_only(data_dir, &SPEC, sqlite::BUSY_TIMEOUT)
+            .map_err(|error| DatabaseError::new(NAME, &path, error.boxed()))?;
+        let sqlite::Reading::Open(connection) = reading else {
+            return Ok(HashMap::new());
+        };
+        let fail = |error| failure(&path, error);
+        let mut select = connection
+            .prepare("SELECT state, failed_stage FROM job WHERE active_release = ?1")
+            .map_err(fail)?;
+        let mut states = HashMap::new();
+        for &release_id in release_ids {
+            let found = select
+                .query_row([release_id], |row| {
+                    let state: String = row.get(0)?;
+                    let failed_stage: Option<String> = row.get(1)?;
+                    named(&state, |name| State::parse(name, failed_stage.as_deref()))
+                })
+                .optional()
+                .map_err(fail)?;
+            if let Some(state) = found {
+                states.insert(release_id, state);
+            }
+        }
+        Ok(states)
     }
 
     /// Takes the exclusive lock the one download runner holds, on `downloads.lock` in

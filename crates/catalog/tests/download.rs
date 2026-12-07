@@ -4,6 +4,8 @@
 #[path = "support/dir.rs"]
 mod dir;
 
+use std::collections::HashMap;
+
 use catalog::community::LockError;
 use catalog::download::{
     Candidate, CandidateFile, Downloads, Event, File, Format, Handoff, Hold, NewJob, Policy,
@@ -127,6 +129,28 @@ fn a_second_active_job_for_a_release_is_refused_until_the_first_is_terminal() {
     db.transition(id, Event::Cancel, 2).unwrap().unwrap();
     let again = create(&mut db, 4242, 3);
     assert_ne!(again, id);
+}
+
+#[test]
+fn the_active_jobs_of_releases_are_read_without_writing() {
+    let dir = data_dir("download", "active-states");
+    // No file is no jobs, and the read makes none.
+    assert_eq!(Downloads::active(&dir, &[1]).unwrap(), HashMap::new());
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    let mut db = Downloads::open(&dir).unwrap();
+    create(&mut db, 1, 0);
+    let failed = create(&mut db, 2, 0);
+    db.transition(failed, Event::Search, 1).unwrap().unwrap();
+    db.fail(failed, Stage::Search, "made-up failure", 1)
+        .unwrap()
+        .unwrap();
+    let cancelled = create(&mut db, 3, 0);
+    db.transition(cancelled, Event::Cancel, 1).unwrap().unwrap();
+    // A failed job isn't terminal; a cancelled one is, and a release without a job has none.
+    assert_eq!(
+        Downloads::active(&dir, &[1, 2, 3, 4]).unwrap(),
+        HashMap::from([(1, State::Queued), (2, State::Failed(Stage::Search))])
+    );
 }
 
 #[test]
