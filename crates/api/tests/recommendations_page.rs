@@ -770,10 +770,9 @@ fn discogs(failing: bool) -> Stub {
     })
 }
 
-/// A server for `test` with the list scored and the downloads on, its Discogs client sending
-/// to `discogs`; its clock and its config.
-fn downloads_server(test: &str, discogs: &Stub) -> (SocketAddr, Arc<FakeClock>, Config) {
-    let path = config_file(test, None);
+/// Turns the downloads on in the config file at `path`: its `[slskd]` and `[staging]`
+/// tables, with folders beside it that the pages never touch.
+fn downloads_on(path: &Path) {
     let dir = path.parent().unwrap();
     let tables = format!(
         "[slskd]\nurl = \"http://127.0.0.1:9\"\napi_key = \"made-up-slskd-key\"\n\
@@ -783,10 +782,17 @@ fn downloads_server(test: &str, discogs: &Stub) -> (SocketAddr, Arc<FakeClock>, 
     );
     fs::OpenOptions::new()
         .append(true)
-        .open(&path)
+        .open(path)
         .unwrap()
         .write_all(tables.as_bytes())
         .unwrap();
+}
+
+/// A server for `test` with the list scored and the downloads on, its Discogs client sending
+/// to `discogs`; its clock and its config.
+fn downloads_server(test: &str, discogs: &Stub) -> (SocketAddr, Arc<FakeClock>, Config) {
+    let path = config_file(test, None);
+    downloads_on(&path);
     let config = config::load(&path).unwrap();
     import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     profile::keep(
@@ -1044,7 +1050,8 @@ fn the_button_s_form_is_refused_from_elsewhere_with_another_field_and_with_the_d
 }
 
 /// Each page's time and size on 1M generated releases scored from 4,000 seeds, as the
-/// lists' budget has it, 200 of them played lately for the lately list. Run with
+/// lists' budget has it, 200 of them played lately for the lately list, with the downloads
+/// on: each row's Download button and the lookup of its album's job. Run with
 /// `cargo test --release -p api --test recommendations_page -- --ignored budget --nocapture`.
 #[test]
 #[ignore = "a benchmark: generates and imports 1M releases"]
@@ -1063,6 +1070,7 @@ fn budget_of_the_page_on_1m_generated_releases() {
         .unwrap()
         .write_all(format!("[dumps]\ndir = \"{}\"\n", dumps.display()).as_bytes())
         .unwrap();
+    downloads_on(&path);
     let config = config::load(&path).unwrap();
     import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
     // The generator's release `id` is by artist `id % (RELEASES / 2) + 1`.
@@ -1110,6 +1118,12 @@ fn budget_of_the_page_on_1m_generated_releases() {
             times.push(started.elapsed());
             bytes = body.len();
             assert!(!body.contains("id=\"state\""), "{body}");
+            // Every row has its button; the generated set's Missing page has no rows.
+            assert_eq!(
+                body.matches(">Download</button>").count(),
+                body.matches("<li><div class=\"album\">").count(),
+                "{body}"
+            );
         }
         times.sort_unstable();
         println!(
