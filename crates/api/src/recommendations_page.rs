@@ -65,7 +65,7 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         "today",
         "Today",
         &format!(
-            "{} albums drawn for {date} (UTC) from the first {} of the list, the higher \
+            "Up to {} albums drawn for {date} (UTC) from the first {} of the list, the higher \
              places more often, one an artist and two a label. Another draw tomorrow.",
             today::DRAWN,
             today::POOL
