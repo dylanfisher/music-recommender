@@ -3,6 +3,8 @@
 - **Date:** 2026-11-10
 - **Status:** accepted. Amends [0009](0009-downloads-contract.md) (two routes) and
   [0017](0017-stalled-and-offline-peers.md) (a search again leaves out the dropped peer).
+  Amended by [0048](0048-a-miss-searched-daily-for-a-week.md) (the miss schedule is daily
+  for 7 attempts, then weekly).
 
 ## Context
 

@@ -67,17 +67,15 @@ const SEARCH_GRACE: Duration = Duration::from_secs(15);
 const BUSY_BACKOFF: Duration = Duration::from_secs(5);
 const BUSY_TRIES: u32 = 6;
 
-/// The wait before each search attempt after the first: 6 hours, a day, 3 days, then
-/// weekly.
-const RETRY_AFTER: [Duration; 4] = [
-    Duration::from_hours(6),
-    Duration::from_hours(24),
-    Duration::from_hours(3 * 24),
-    Duration::from_hours(7 * 24),
-];
+/// The wait before each search attempt after the first: a day after each of the first
+/// `DAILY_RETRIES` attempts, then a week, since a missing album often turns up within days.
+const DAILY: Duration = Duration::from_hours(24);
+const DAILY_RETRIES: u32 = 7;
+const WEEKLY: Duration = Duration::from_hours(7 * 24);
 
-/// After this many search attempts a job stays `not_found` until the owner retries it.
-const MAX_ATTEMPTS: u32 = 8;
+/// After this many search attempts a job stays `not_found` until the owner retries it: 7
+/// daily searches and 4 weekly ones after the first, about five weeks in all.
+const MAX_ATTEMPTS: u32 = 12;
 
 /// The window `slskd.searches_per_hour` counts searches in.
 const SEARCH_CAP_WINDOW: Duration = Duration::from_hours(1);
@@ -1182,10 +1180,12 @@ fn offline(transfer: &Transfer) -> bool {
 /// The wait before the attempt after attempt `attempt`, or `None` after the last.
 fn next_attempt(attempt: u32) -> Option<Duration> {
     if attempt >= MAX_ATTEMPTS {
-        return None;
+        None
+    } else if attempt <= DAILY_RETRIES {
+        Some(DAILY)
+    } else {
+        Some(WEEKLY)
     }
-    let index = usize::try_from(attempt.saturating_sub(1)).unwrap_or(usize::MAX);
-    Some(RETRY_AFTER[index.min(RETRY_AFTER.len() - 1)])
 }
 
 /// A duration in whole seconds, as the store's times are.
@@ -1226,15 +1226,19 @@ mod tests {
     use super::{MAX_ATTEMPTS, next_attempt};
 
     #[test]
-    fn retries_after_6_hours_a_day_3_days_then_weekly_for_8_attempts() {
+    fn retries_daily_for_7_attempts_then_weekly_for_4_more() {
         let hours = |attempt| next_attempt(attempt).map(|d: Duration| d.as_secs() / 3600);
         let waits: Vec<_> = (1..=MAX_ATTEMPTS).map(hours).collect();
         assert_eq!(
             waits,
             [
-                Some(6),
                 Some(24),
-                Some(72),
+                Some(24),
+                Some(24),
+                Some(24),
+                Some(24),
+                Some(24),
+                Some(24),
                 Some(168),
                 Some(168),
                 Some(168),

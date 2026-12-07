@@ -396,7 +396,7 @@ fn nothing_accepted_is_not_found_with_the_reason_after_both_queries_15_s_apart()
     let job = rig.job(id, &clock);
     assert_eq!(job.state, State::NotFound);
     assert_eq!(job.reason.as_deref(), Some("only MP3 found"));
-    assert_eq!(job.next_attempt_at, Some(clock.seconds() + 6 * HOUR));
+    assert_eq!(job.next_attempt_at, Some(clock.seconds() + 24 * HOUR));
     assert_eq!(rig.searched(), [FIRST_QUERY, "made up album artist"]);
     // One poll of the first search, then the rest of the 15 s gap before the second.
     assert_eq!(
@@ -460,7 +460,7 @@ fn a_running_search_shows_its_query_and_the_peers_that_answered_so_far() {
     assert_eq!((job.state, job.search), (State::NotFound, None));
 
     // The next attempt's search still says why the last one found nothing.
-    clock.sleep(Duration::from_hours(6));
+    clock.sleep(Duration::from_hours(24));
     seen.lock().unwrap().clear();
     rig.slskd.lock().unwrap().reads.clear();
     rig.runner(&clock, &mut log).tick().unwrap();
@@ -475,7 +475,7 @@ fn a_running_search_shows_its_query_and_the_peers_that_answered_so_far() {
 }
 
 #[test]
-fn a_job_not_found_is_searched_again_on_the_schedule_until_the_8th_attempt() {
+fn a_job_not_found_is_searched_again_on_the_schedule_until_the_12th_attempt() {
     let rig = rig("search-schedule");
     let clock = FakeClock::new();
     let id = create(&rig, &clock);
@@ -487,7 +487,7 @@ fn a_job_not_found_is_searched_again_on_the_schedule_until_the_8th_attempt() {
         let job = rig.job(id, &clock);
         assert_eq!(job.state, State::NotFound);
         let Some(at) = job.next_attempt_at else {
-            assert_eq!(job.attempt, 8);
+            assert_eq!(job.attempt, 12);
             break;
         };
         waits.push((at - clock.seconds()) / HOUR);
@@ -499,13 +499,13 @@ fn a_job_not_found_is_searched_again_on_the_schedule_until_the_8th_attempt() {
         assert_eq!(rig.job(id, &clock).state, State::NotFound);
         clock.sleep(Duration::from_secs(1));
     }
-    assert_eq!(waits, [6, 24, 72, 168, 168, 168, 168]);
-    // 8 attempts of 2 queries each.
-    assert_eq!(rig.searched().len(), 16);
+    assert_eq!(waits, [24, 24, 24, 24, 24, 24, 24, 168, 168, 168, 168]);
+    // 12 attempts of 2 queries each.
+    assert_eq!(rig.searched().len(), 24);
     // After the last, only a retry searches again.
     clock.sleep(Duration::from_hours(24 * 365));
     runner.tick().unwrap();
-    assert_eq!(rig.searched().len(), 16);
+    assert_eq!(rig.searched().len(), 24);
 }
 
 #[test]
@@ -1126,21 +1126,21 @@ fn serve_searches_and_enqueues_on_its_own_rounds() {
 const STOP: &str = "stop serve";
 
 #[test]
-fn every_candidate_failing_in_the_8th_attempt_fails_the_download() {
+fn every_candidate_failing_in_the_12th_attempt_fails_the_download() {
     let rig = rig("download-last-attempt");
     let clock = FakeClock::new();
     let id = downloading(&rig, &clock, vec![flac_peer(PEER)]);
     let first_song = |t: &Transfer| t.filename.ends_with("01 - First Song.flac");
     let mut log = |_: &str| {};
     let mut runner = rig.runner(&clock, &mut log);
-    for attempt in 1..=8 {
+    for attempt in 1..=12 {
         assert_eq!(rig.job(id, &clock).attempt, attempt);
         rig.answer(FIRST_QUERY, vec![flac_peer(&nth_peer(attempt + 1))]);
         for _ in 0..3 {
             rig.set(&nth_peer(attempt), first_song, "Completed, Errored", 0);
             runner.tick().unwrap();
         }
-        if attempt < 8 {
+        if attempt < 12 {
             runner.tick().unwrap();
             assert_eq!(rig.job(id, &clock).state, State::Downloading);
         }
@@ -1602,7 +1602,7 @@ fn a_requeue_with_only_tried_peers_answering_is_not_found() {
         job.reason.as_deref(),
         Some("only peers already tried have it: made-up-peer")
     );
-    assert_eq!(job.next_attempt_at, Some(clock.seconds() + 6 * HOUR));
+    assert_eq!(job.next_attempt_at, Some(clock.seconds() + 24 * HOUR));
     assert!(job.candidate.is_none());
 }
 

@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-09
 - **Status:** accepted; amended by [0023](0023-requeue-and-tried-peers.md) (a search
-  again leaves out every peer the job tried)
+  again leaves out every peer the job tried) and [0048](0048-a-miss-searched-daily-for-a-week.md)
+  (the miss schedule is daily for 7 attempts, then weekly)
 
 ## Context
 

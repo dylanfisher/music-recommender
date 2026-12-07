@@ -99,7 +99,8 @@ Settled by the owner; the design doesn't reopen them.
 - **No new crates.** The HTTP server is hand-written on `std::net::TcpListener`; `ureq` stays
   the client for slskd.
 - **Politeness:** one search at a time, at least 15 s apart, 2 queries per attempt, 4 jobs
-  downloading at once, retries after 6 h, 1 d, 3 d and then weekly, 8 attempts, and at most
+  downloading at once, retries daily after the first 7 attempts and weekly after the next 4,
+  12 attempts ([ADR 0048](decisions/0048-a-miss-searched-daily-for-a-week.md)), and at most
   30 searches an hour across all jobs. A dropped peer's search waits 30 min, 1 h, 2 h, then
   4 h, 4 in all ([ADR 0017](decisions/0017-stalled-and-offline-peers.md)).
 - **Staged writes** are journaled for crash recovery and kept out of Edit > Undo.
@@ -319,7 +320,7 @@ made-up-peer" when no untried peer was accepted and a tried peer would have been
 query, and `next_attempt_at`. The reason stays
 through the next attempt's `queued` and `searching`, until that attempt ends. The service never
 relaxes the format policy. The owner re-queues with another format by **Retry with format** (a
-new `format_policy` on the retry), or lets the retries run. After 8 attempts the job stays
+new `format_policy` on the retry), or lets the retries run. After 12 attempts the job stays
 `not_found`, with Retry still offered. Nothing is dropped silently.
 
 ## Downloading

@@ -1,7 +1,8 @@
 # 0014. A running search reports its query and answers, and a miss stays until the next ends
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; amended by [0048](0048-a-miss-searched-daily-for-a-week.md) (a miss
+  searches again daily for 7 attempts, then weekly, 12 attempts in all)
 
 ## Context
 
