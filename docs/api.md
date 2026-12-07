@@ -129,22 +129,29 @@ overview and each section's page and marks the one open.
   with the route's refusal in words, with a 200, on each of the five pages; a list that
   can't be read is a 500.
 - **The Download button** ([ADR 0047](decisions/0047-a-download-from-the-recommendations-pages.md)),
-  at the right of each row while the downloads are on (the config has `[slskd]` and
-  `[staging]`): a form that POSTs to the page it is on, its body
-  `application/x-www-form-urlencoded` with one field, `album=<kind>/<id>` (`master/100`,
-  `release/2003`). A press finds the album's release, a master's main release from the
-  catalog, fetches it from the Discogs API when the sync's pacing allows, builds its
-  snapshot by the player's `ReleaseTracklist.flattenings` rules (see `create`), and queues
-  it as [`create`](#post-v1downloadscreate) does, with `source: "recommendation"` and the
-  `flac` policy. Whatever comes of it, the answer is a `303 See Other` to the page. A row
-  whose album has a job that isn't terminal, found by the release, shows the job's state in
-  place of the button. A press that made no job (Discogs's answer, a release the rules
-  refuse, the master missing from the catalog, `already_active`) shows its reason on the
-  album's row, beside the button or the job's state, for an hour or until the next press of
-  the album; the service keeps these notes in memory and forgets them on a restart. The POST
-  is taken under the forms' `Host` and `Origin` rule below, else an HTML 403; a body that
-  isn't the one field, or a press while the downloads are off, is an HTML 400. A POST to a
-  path below `/status/recommendations/` that isn't a page is a POST like any other.
+  at the right of each row of every section, Lately's included, while the downloads are on
+  (the config has `[slskd]` and `[staging]`): a form that POSTs to the page it is on, its
+  body `application/x-www-form-urlencoded` with one field, `album=<kind>/<id>`
+  (`master/100`, `release/2003`). Whatever comes of a press, the answer is a
+  `303 See Other` to the page. A press finds the album's release, a master's main release
+  from the catalog; with a job under way for it, the row shows the job and Discogs isn't
+  asked. Otherwise it fetches the release from the Discogs API when the sync's pacing
+  allows, builds its snapshot by the player's `ReleaseTracklist.flattenings` rules (see
+  `create`), and makes the job as [`create`](#post-v1downloadscreate) does, with
+  `source: "recommendation"` and the `flac` policy. One press is queued at a time: a press
+  that comes meanwhile is answered at once and its row says to press again. After Discogs
+  answers a 429, or a reply that took its window's last request, the presses ask nothing
+  until the wait is up, and a press meanwhile says when to press again. A row whose album
+  has a job that isn't terminal, found by the release, shows the job's state in place of
+  the button. A press that made no job (Discogs's answer, a release the rules refuse, the
+  master missing from the catalog, the wait above, another press under way) shows its
+  reason, cut to 200 characters, on the album's row for an hour or until the next press of
+  the album; the service keeps these notes in memory and forgets them on a restart. When
+  the downloads database can't be read, the pages show their albums without buttons and
+  one line says why. The POST is taken under the forms' `Host` and `Origin` rule below,
+  else an HTML 403; a body that isn't the one field, or a press while the downloads are
+  off, is an HTML 400. A POST to a path below `/status/recommendations/` that isn't a page
+  is a POST like any other.
 
 The backup settings page and its two forms ([ADR 0040](decisions/0040-status-page-forms.md))
 are the owner's too, not the player's routes:
@@ -167,11 +174,11 @@ are the owner's too, not the player's routes:
   recommendations pages' Download button, are taken only when the request has one `Host`
   header whose host is an IP address (v4, or v6 in brackets), `localhost`, a name ending in
   `.local` or a name with no dot, with an optional `:port`, and one `Origin` header that is
-  `http://` and that `Host`, both compared without regard to case. Any other `Host`, such as a public name rebound to the Mac's address, no
-  `Origin`, `Origin: null` or any other origin is an HTML `403`. They are matched before the
-  token, and their body is capped at 4 KB. Every other POST path, `/status/backup/x`
-  included, is the bearer first and then the 404. Any client on the LAN can still post them,
-  since the pages have no sign-in.
+  `http://` and that `Host`, both compared without regard to case. Any other `Host`, such as a
+  public name rebound to the Mac's address, no `Origin`, `Origin: null` or any other origin is
+  an HTML `403`. They are matched before the token, and their body is capped at 4 KB. Every
+  other POST path, `/status/backup/x` included, is the bearer first and then the 404. Any
+  client on the LAN can still post them, since the pages have no sign-in.
 
 ## Profile
 
