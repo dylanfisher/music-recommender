@@ -124,6 +124,15 @@ pub(crate) fn alert(title: &str, text: &str) -> String {
     )
 }
 
+/// A link to Discogs's page for `id` of `kind` (`release`, `master`, `artist`), showing
+/// `text`, escaped.
+pub(crate) fn discogs_link(kind: &str, id: u64, text: &str) -> String {
+    format!(
+        "<a href=\"https://www.discogs.com/{kind}/{id}\">{}</a>",
+        escape(text)
+    )
+}
+
 /// One `<dt>`/`<dd>` pair of a definition list. `value` is HTML.
 pub(crate) fn item(name: &str, value: &str) -> String {
     format!("<dt>{name}</dt><dd>{value}</dd>\n")

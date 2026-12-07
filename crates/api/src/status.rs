@@ -286,16 +286,12 @@ fn queue(status: &Status) -> String {
 
 /// A request as a link to its page on Discogs.
 fn link(request: status::Request) -> String {
-    let path = match request.kind {
+    let kind = match request.kind {
         RequestKind::Release => "release",
         RequestKind::ArtistReleases => "artist",
         RequestKind::MasterVersions => "master",
     };
-    format!(
-        "<a href=\"https://www.discogs.com/{path}/{}\">{}</a>",
-        request.id,
-        escape(&request.to_string())
-    )
+    page::discogs_link(kind, request.id, &request.to_string())
 }
 
 /// The dumps' and the import's card: the folder and its newest complete set, whether an
