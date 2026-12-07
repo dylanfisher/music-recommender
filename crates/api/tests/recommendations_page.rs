@@ -406,7 +406,6 @@ fn nothing_played_lately_is_one_line_on_the_overview_and_the_page() {
     }
     profile::keep(&never, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
-    assert_eq!(List::lately(&config).unwrap().unwrap().1, 200);
     let addr = client::serve_slots(
         config,
         api::LIMITS,
@@ -736,6 +735,7 @@ fn budget_of_the_page_on_1m_generated_releases() {
     )
     .unwrap();
     rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
+    assert_eq!(List::lately(&config).unwrap().unwrap().1, 200);
     let addr = client::serve_slots(
         config,
         api::LIMITS,
