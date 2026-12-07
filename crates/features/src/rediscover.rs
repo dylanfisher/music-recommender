@@ -757,9 +757,15 @@ pub(crate) fn pick(
 /// A number from 0 to 1, both left out, from `day` and `id`: the same for the same two, and
 /// unrelated for another day.
 fn uniform(day: &Day, id: Id) -> f64 {
+    unit(&format!("{}\n{id}", day.as_str()))
+}
+
+/// A number from 0 to 1, both left out, from `text`: the same for the same text, and
+/// unrelated for another.
+pub(crate) fn unit(text: &str) -> f64 {
     // The top 52 bits, plus a half, over 2^52: exact in an f64, and never 0 or 1.
     #[expect(clippy::cast_precision_loss, reason = "52 bits fit an f64 exactly")]
-    let top = (hash(&format!("{}\n{id}", day.as_str())) >> 12) as f64;
+    let top = (hash(text) >> 12) as f64;
     (top + 0.5) / 4_503_599_627_370_496.0
 }
 
