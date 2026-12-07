@@ -1108,7 +1108,7 @@ fn after_a_429_the_presses_wait_without_asking_discogs_and_say_until_when() {
     let body = page(addr, RECOMMENDED);
     let master = row(&body, "master/100");
     assert!(
-        master.contains("Discogs asked for a pause; press again after "),
+        master.contains("Discogs asked for a pause; press again in 10 s"),
         "{master}"
     );
     assert_eq!(jobs(addr), Vec::<serde_json::Value>::new());

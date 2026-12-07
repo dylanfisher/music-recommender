@@ -14,16 +14,16 @@ use catalog::community::Community;
 use catalog::discogs::{Catalog, CatalogError, Reading};
 use catalog::error::DatabaseError;
 use config::Config;
-use primitives::date::{self, Utc};
+use primitives::date;
 use primitives::duration;
 use primitives::fold::without_number_suffix;
 // The client, for the API, which reaches the Discogs API through here.
 pub use sources::discogs::api::Client;
 use sources::discogs::api::{Credit, Outcome, Reply, Row, Tracklist};
-use sources::discogs::pacing::WINDOW;
+use sources::discogs::pacing::{FIRST_BACKOFF, MAX_BACKOFF, RATE_LIMITED_WAIT};
 
 use crate::candidate::Candidate;
-use crate::clock::{Clock, unix_seconds};
+use crate::clock::Clock;
 use crate::download::{MAX_TRACKS, NewJob, Policy, Release, Source, Track};
 use crate::sync::{self, REQUESTS_SPAN};
 
@@ -90,7 +90,7 @@ pub enum Problem {
     /// The release's reply doesn't make a snapshot.
     Unfit(Unfit),
     /// Discogs asked for a pause, and no press asks again before this time.
-    Held(SystemTime),
+    Held(Duration),
 }
 
 impl fmt::Display for Problem {
@@ -102,14 +102,11 @@ impl fmt::Display for Problem {
             Self::Database(error) => error.fmt(f),
             Self::Fetch(why) => f.write_str(why),
             Self::Unfit(unfit) => unfit.fmt(f),
-            Self::Held(until) => {
-                let until = Utc::from_unix(unix_seconds(*until));
-                write!(
-                    f,
-                    "Discogs asked for a pause; press again after {:02}:{:02}:{:02} UTC",
-                    until.hour, until.minute, until.second
-                )
-            }
+            Self::Held(left) => write!(
+                f,
+                "Discogs asked for a pause; press again in {} s",
+                seconds_up(*left)
+            ),
         }
     }
 }
@@ -162,26 +159,40 @@ pub fn release(config: &Config, candidate: Candidate) -> Result<u64, Problem> {
     }
 }
 
-/// When the presses may ask Discogs again: Discogs's last 429 or a reply that took the last
-/// request of its window holds them until then (ADR 0047). A press is the owner's request,
-/// so the sync's pause doesn't hold it.
+/// When the presses may ask Discogs again: Discogs's last 429 holds them until then (ADR
+/// 0047). A window spent by the sync's requests is the pacer's to wait out, as each press
+/// does before it sends. A press is the owner's request, so the sync's pause doesn't hold
+/// it.
 #[derive(Debug, Default)]
 pub struct Hold {
     until: Option<SystemTime>,
 }
 
 impl Hold {
-    /// Holds the presses after `reply`, received at `now`: until its 429's `Retry-After`, a
-    /// window without one, and a window when its `Remaining` says it took the window's last
-    /// request, as the sync's pacer reads it.
+    /// Holds the presses after `reply`, received at `now`, when it is a 429: for its
+    /// `Retry-After`, or the pacer's wait without one, and at least the pacer's first backoff
+    /// and at most its longest, as the pacer bounds its own wait after a 429.
     fn after<T>(&mut self, reply: &Reply<T>, now: SystemTime) {
-        let limited = match reply.outcome {
-            Outcome::RateLimited(retry_after) => Some(now + retry_after.unwrap_or(WINDOW)),
+        self.until = match reply.outcome {
+            Outcome::RateLimited(retry_after) => Some(
+                now + retry_after
+                    .unwrap_or(RATE_LIMITED_WAIT)
+                    .clamp(FIRST_BACKOFF, MAX_BACKOFF),
+            ),
             _ => None,
         };
-        let spent = matches!(reply.rate_limit.remaining, Some(0 | 1)).then(|| now + WINDOW);
-        self.until = limited.max(spent);
     }
+
+    /// How long the presses are still held at `now`, if they are.
+    fn left(&self, now: SystemTime) -> Option<Duration> {
+        let left = self.until?.duration_since(now).ok()?;
+        (!left.is_zero()).then_some(left)
+    }
+}
+
+/// `duration` in whole seconds, rounded up, for a note that says when to press again.
+fn seconds_up(duration: Duration) -> u64 {
+    duration.as_secs() + u64::from(duration.subsec_nanos() > 0)
 }
 
 /// The job for release `release_id`, from the recommendations, with [`POLICY`]: the release
@@ -199,8 +210,8 @@ pub fn job(
     release_id: u64,
     hold: &mut Hold,
 ) -> Result<NewJob, Problem> {
-    if let Some(until) = hold.until.filter(|&until| until > clock.now()) {
-        return Err(Problem::Held(until));
+    if let Some(left) = hold.left(clock.now()) {
+        return Err(Problem::Held(left));
     }
     let reply = fetch(config, client, clock, release_id)?;
     hold.after(&reply, clock.now());
@@ -210,9 +221,9 @@ pub fn job(
         Outcome::Refused(status) => {
             format!("Discogs refused the token (HTTP {status}); check discogs_token in the config")
         }
-        Outcome::RateLimited(retry_after) => format!(
+        Outcome::RateLimited(_) => format!(
             "Discogs is limiting requests; try again in {} s",
-            retry_after.unwrap_or(Duration::from_mins(1)).as_secs()
+            seconds_up(hold.left(clock.now()).unwrap_or_default())
         ),
         Outcome::Trouble(why) => format!("Discogs couldn't send release {release_id}: {why}"),
         Outcome::ReleaseProblem(why) => {

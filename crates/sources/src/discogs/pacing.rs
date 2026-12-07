@@ -33,13 +33,14 @@ const OURS_SLACK: Duration = Duration::from_secs(5);
 pub const OURS_SPAN: Duration = WINDOW.saturating_add(OURS_SLACK);
 
 /// A 429 without `Retry-After` waits this long.
-const RATE_LIMITED_WAIT: Duration = Duration::from_secs(60);
+pub const RATE_LIMITED_WAIT: Duration = Duration::from_secs(60);
 
 /// The first wait after a 5xx, a 408, a 425, a network error or a 429, doubled for each one
 /// after it. For a 429 it is the least wait, so a `Retry-After` of 0 doesn't send again at
 /// once.
-const FIRST_BACKOFF: Duration = Duration::from_secs(5);
-const MAX_BACKOFF: Duration = Duration::from_mins(10);
+pub const FIRST_BACKOFF: Duration = Duration::from_secs(5);
+/// The longest wait after errors or 429s, however many came or a `Retry-After` asks.
+pub const MAX_BACKOFF: Duration = Duration::from_mins(10);
 
 /// The pacing state for one run of the sync.
 #[derive(Debug)]
