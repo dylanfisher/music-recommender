@@ -12,7 +12,9 @@ use features::clock::Clock;
 use features::community::{self, Stored, Values};
 use features::list::{Filter, List, ListError, Of};
 use features::reason;
+use features::rediscover::RECENT_DAYS;
 use features::rescore::Listed;
+use features::score::Connection;
 use features::sort::{self, Sort};
 use features::today;
 
@@ -32,11 +34,15 @@ const _: () = assert!(SHOWN <= today::POOL);
 /// How many of the list's missing albums, by the library's artists, the Missing page shows.
 const MISSING: usize = 25;
 
+/// How many of the lately list's albums the Lately page shows.
+const LATELY: usize = 25;
+
 /// A section of the recommendations: a card of the overview and a page of its own. The
 /// sub-tabs, the paths a GET reaches, the routes and the overview all take the sections from
 /// `ALL`, so a new section is a variant, its place in `ALL` and its arms here.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
+    Lately,
     Today,
     Recommended,
     Missing,
@@ -44,11 +50,12 @@ pub(crate) enum Section {
 
 impl Section {
     /// The sections in the order the sub-tabs and the overview show them.
-    const ALL: [Self; 3] = [Self::Today, Self::Recommended, Self::Missing];
+    const ALL: [Self; 4] = [Self::Lately, Self::Today, Self::Recommended, Self::Missing];
 
     /// The last part of its page's path, and its card's id.
     fn segment(self) -> &'static str {
         match self {
+            Self::Lately => "lately",
             Self::Today => "today",
             Self::Recommended => "recommended",
             Self::Missing => "missing",
@@ -58,6 +65,7 @@ impl Section {
     /// Its name, in the sub-tabs and as its card's title.
     fn title(self) -> &'static str {
         match self {
+            Self::Lately => "Lately",
             Self::Today => "Today",
             Self::Recommended => "Recommended",
             Self::Missing => "Missing",
@@ -67,6 +75,11 @@ impl Section {
     /// What its card says it holds, for the day `date`.
     fn description(self, date: &str) -> String {
         match self {
+            Self::Lately => format!(
+                "The first {LATELY} albums of the list scored from what you played in the last \
+                 {RECENT_DAYS} days, the most played and the latest counting most: at most 3 \
+                 of an artist and of a label, and none you marked."
+            ),
             Self::Today => format!(
                 "Up to {} albums drawn for {date} (UTC) from the first {} of the list, the \
                  higher places more often, one an artist and two a label. Another draw \
@@ -89,6 +102,9 @@ impl Section {
     /// description is its page's.
     fn head_description(self, date: &str) -> String {
         match self {
+            Self::Lately => format!(
+                "Albums like what you played in the last {RECENT_DAYS} days: the first {HEAD}."
+            ),
             Self::Today => format!("The albums drawn for {date} (UTC): its {HEAD} highest places."),
             Self::Recommended => {
                 format!("The library's list, best first: its first {HEAD} albums.")
@@ -100,31 +116,63 @@ impl Section {
         }
     }
 
-    /// Its first `limit` albums of `list`, the day's draw for the time `now`. Each section
-    /// reads only what it shows, but Today, which draws from the whole pool.
-    fn albums(self, list: &List, now: SystemTime, limit: usize) -> Result<Vec<Listed>, String> {
-        let read = |missing, limit| {
+    /// Its first `limit` albums, of the library's `list` or of the `lately` list with how
+    /// many albums were played, the day's draw for the time `now`; or the line its card shows
+    /// instead. Each section reads only what it shows, but Today, which draws from the whole
+    /// pool.
+    fn albums(
+        self,
+        list: &List,
+        lately: Option<&(List, usize)>,
+        now: SystemTime,
+        limit: usize,
+    ) -> Result<Content, String> {
+        let read = |list: &List, missing, limit| {
             list.albums(&Filter::default(), missing, Sort::Score, 0, limit)
                 .map(|page| page.items)
                 .map_err(|error| error.to_string())
         };
-        match self {
+        Ok(Content::Albums(match self {
+            Self::Lately => match lately {
+                None => {
+                    return Ok(Content::Line(
+                        "Not scored yet: the list of what was played lately is scored after \
+                         the next profile the player sends."
+                            .to_string(),
+                    ));
+                }
+                Some((_, 0)) => {
+                    return Ok(Content::Line(format!(
+                        "Nothing was played in the last {RECENT_DAYS} days."
+                    )));
+                }
+                Some((lately, _)) => read(lately, false, limit)?,
+            },
             Self::Today => {
-                let pool = read(false, today::POOL)?;
-                Ok(today::draw(&pool, now)
+                let pool = read(list, false, today::POOL)?;
+                today::draw(&pool, now)
                     .into_iter()
                     .take(limit)
                     .cloned()
-                    .collect())
+                    .collect()
             }
-            Self::Recommended => read(false, limit),
-            Self::Missing => read(true, limit),
+            Self::Recommended => read(list, false, limit)?,
+            Self::Missing => read(list, true, limit)?,
+        }))
+    }
+
+    /// The words of its rows' reasons: the lately list's name what was played.
+    fn words(self) -> fn(&Connection) -> String {
+        match self {
+            Self::Lately => reason::lately_words,
+            Self::Today | Self::Recommended | Self::Missing => reason::words,
         }
     }
 
     /// How many albums its page shows; [`View::shows`] says how many a page shows of it.
     fn whole(self) -> usize {
         match self {
+            Self::Lately => LATELY,
             Self::Today => today::DRAWN,
             Self::Recommended => SHOWN,
             Self::Missing => MISSING,
@@ -134,6 +182,12 @@ impl Section {
     fn path(self) -> String {
         format!("{PATH}/{}", self.segment())
     }
+}
+
+/// What a section's card holds: its albums, or one line saying why it has none.
+enum Content {
+    Albums(Vec<Listed>),
+    Line(String),
 }
 
 /// One of the recommendations' pages: the overview, or a section's.
@@ -263,6 +317,12 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
     // One reading of the clock, so the date shown is the draw's across midnight.
     let now = clock.now();
     let date = today::date(now);
+    // The lately list is read only for a page that shows it.
+    let lately = if view.sections().any(|section| section == Section::Lately) {
+        List::lately(config).map_err(|error| error.to_string())?
+    } else {
+        None
+    };
     // Each section on the page, read one album past what the page shows of it, which says
     // whether there is more to see on the section's own page.
     let sections = view
@@ -270,7 +330,7 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
         .map(|section| {
             Ok((
                 section,
-                section.albums(&list, now, view.shows(section) + 1)?,
+                section.albums(&list, lately.as_ref(), now, view.shows(section) + 1)?,
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -278,15 +338,31 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
         &config.data_dir,
         sections
             .iter()
-            .flat_map(|(_, albums)| albums)
+            .flat_map(|(_, content)| match content {
+                Content::Albums(albums) => albums.as_slice(),
+                Content::Line(_) => &[],
+            })
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
     Ok(sections
         .iter()
-        .map(|&(section, ref read)| {
+        .map(|(section, content)| {
+            let section = *section;
             let shows = view.shows(section);
             let whole = view == View::Section(section);
+            let description = if whole {
+                section.description(&date)
+            } else {
+                section.head_description(&date)
+            };
+            let read = match content {
+                Content::Albums(read) => read,
+                Content::Line(line) => {
+                    let body = format!("<p class=\"muted\">{}</p>\n", escape(line));
+                    return page::card(section.segment(), section.title(), &description, "", &body);
+                }
+            };
             let see_all = if read.len() > shows && !whole {
                 format!(
                     "<a class=\"button button-outline button-sm\" href=\"{}\">See all</a>",
@@ -295,11 +371,6 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
             } else {
                 String::new()
             };
-            let description = if whole {
-                section.description(&date)
-            } else {
-                section.head_description(&date)
-            };
             albums(
                 section.segment(),
                 section.title(),
@@ -307,6 +378,7 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
                 &see_all,
                 read.iter().take(shows),
                 &stored,
+                section.words(),
             )
         })
         .collect())
@@ -333,7 +405,8 @@ fn state(error: &ListError) -> Option<String> {
 }
 
 /// A card `id` titled `title`, with `actions` at the right of its header, holding `albums`
-/// as rows, each with the community values of its representative in `stored`.
+/// as rows, each with the community values of its representative in `stored` and its
+/// reasons in `words`.
 fn albums<'a>(
     id: &str,
     title: &str,
@@ -341,6 +414,7 @@ fn albums<'a>(
     actions: &str,
     albums: impl IntoIterator<Item = &'a Listed>,
     stored: &HashMap<u64, Stored>,
+    words: fn(&Connection) -> String,
 ) -> String {
     let rows: String = albums
         .into_iter()
@@ -349,7 +423,7 @@ fn albums<'a>(
                 .representative
                 .and_then(|id| stored.get(&id))
                 .and_then(sort::values);
-            row(album, values.as_ref())
+            row(album, values.as_ref(), words)
         })
         .collect();
     let body = if rows.is_empty() {
@@ -363,7 +437,7 @@ fn albums<'a>(
 /// One album as a row: its rank in the list, its title linked to its Discogs page and its
 /// year; its artists; its label and styles; each reason's words; and at the right its
 /// rating with its votes, have and want, when the sync has fetched them.
-fn row(album: &Listed, values: Option<&Values>) -> String {
+fn row(album: &Listed, values: Option<&Values>, words: fn(&Connection) -> String) -> String {
     // The feedback's names for a candidate's kind are Discogs's paths for its page.
     let (kind, id) = album.scored.candidate.kind_id();
     let year = album.year.map_or_else(String::new, |year| {
@@ -402,7 +476,7 @@ fn row(album: &Listed, values: Option<&Values>) -> String {
         .map(|reason| {
             [
                 "<span class=\"reason\">",
-                &escape(&reason::words(&reason.connection)),
+                &escape(&words(&reason.connection)),
                 "</span>",
             ]
             .concat()

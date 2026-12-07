@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use client::{NEW_TAB, bearer, fetch, get_with, post, post_with, send};
-use clock::FakeClock;
+use clock::{FakeClock, START};
 use config::Config;
 use features::clock::Clock as _;
 use features::import;
@@ -36,13 +36,15 @@ use features::today;
 use serde_json::json;
 
 const PATH: &str = "/status/recommendations";
+const LATELY: &str = "/status/recommendations/lately";
 const TODAY: &str = "/status/recommendations/today";
 const RECOMMENDED: &str = "/status/recommendations/recommended";
 const MISSING: &str = "/status/recommendations/missing";
 
 /// The overview and each section's page, in the sub-tabs' order, with their names there.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     (PATH, "Overview"),
+    (LATELY, "Lately"),
     (TODAY, "Today"),
     (RECOMMENDED, "Recommended"),
     (MISSING, "Missing"),
@@ -149,12 +151,17 @@ fn album(artist: &str, title: &str, release_id: u64) -> Album {
     }
 }
 
-/// Cora Seed's 2001 and Ann Example's 1003, the seeds of the features tests.
+/// Cora Seed's 2001 and Ann Example's 1003, the seeds of the features tests, each last played
+/// days before the clock's start, so they are the lately list's seeds too.
 fn seeds() -> Profile {
+    let played = |days: i64, album: Album| Album {
+        last_played: Some(START - days * 86_400),
+        ..album
+    };
     Profile {
         albums: vec![
-            album("Cora Seed", "Seed Album", 2001),
-            album("Ann Example", "Untitled", 1003),
+            played(3, album("Cora Seed", "Seed Album", 2001)),
+            played(10, album("Ann Example", "Untitled", 1003)),
         ],
     }
 }
@@ -353,6 +360,86 @@ fn drawn(config: &Config, clock: &FakeClock) -> Vec<(String, u64)> {
         .collect()
 }
 
+/// The kinds and ids of the lately list's first 25 albums, as its page shows them.
+fn lately(config: &Config) -> Vec<(String, u64)> {
+    let (list, played) = List::lately(config).unwrap().unwrap();
+    assert_ne!(played, 0);
+    list.albums(&Filter::default(), false, Sort::Score, 0, 25)
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|album| {
+            let (kind, id) = album.scored.candidate.kind_id();
+            (kind.name().to_string(), id)
+        })
+        .collect()
+}
+
+#[test]
+fn the_lately_page_shows_the_lately_list_naming_what_was_played() {
+    let (addr, _, config) = server("lately", &Setup::Scored, None);
+    let body = page(addr, LATELY);
+    assert_eq!(cards(&body), ["lately"], "{body}");
+    let card = card(&body, "lately");
+    let expected = lately(&config);
+    assert!(expected.len() > HEAD, "{expected:?}");
+    assert_eq!(links(card), expected, "{card}");
+    assert!(card.contains("The first 25 albums"), "{card}");
+    // Each reason names what was played, not what the library has.
+    assert!(card.contains("played lately"), "{card}");
+    assert!(!card.contains("you have"), "{card}");
+    assert!(card.contains(NEW_TAB), "{card}");
+    // The library's own sections keep their words.
+    let recommended = page(addr, RECOMMENDED);
+    assert!(recommended.contains("you have"), "{recommended}");
+    assert!(!recommended.contains("played lately"), "{recommended}");
+}
+
+#[test]
+fn nothing_played_lately_is_one_line_on_the_overview_and_the_page() {
+    let path = config_file("lately-nothing", None);
+    let config = config::load(&path).unwrap();
+    import::run(&config, &FakeClock::new(), import::BATCH, &mut |_| {}).unwrap();
+    let mut never = seeds();
+    for album in &mut never.albums {
+        album.last_played = None;
+    }
+    profile::keep(&never, &config.data_dir, std::time::SystemTime::UNIX_EPOCH).unwrap();
+    rescore::run(&config, &FakeClock::new(), &mut |_| {}).unwrap();
+    assert_eq!(List::lately(&config).unwrap().unwrap().1, 200);
+    let addr = client::serve_slots(
+        config,
+        api::LIMITS,
+        Arc::new(FakeClock::new()),
+        Requests::default(),
+        SeedSlots::new(api::SEED_REQUESTS),
+    );
+    for path in [PATH, LATELY] {
+        let body = page(addr, path);
+        let card = card(&body, "lately");
+        assert!(
+            card.contains("<p class=\"muted\">Nothing was played in the last 30 days.</p>"),
+            "{path}\n{card}"
+        );
+        assert!(!card.contains("<ol"), "{path}\n{card}");
+        assert!(!card.contains("See all"), "{path}\n{card}");
+    }
+}
+
+#[test]
+fn a_lately_list_not_scored_yet_is_said_on_its_card() {
+    let (addr, _, config) = server("lately-unscored", &Setup::Scored, None);
+    fs::remove_file(config.data_dir.join("lately.sqlite")).unwrap();
+    for path in [PATH, LATELY] {
+        let body = page(addr, path);
+        let card = card(&body, "lately");
+        assert!(card.contains("Not scored yet"), "{path}\n{card}");
+        assert!(!card.contains("<ol"), "{path}\n{card}");
+    }
+    // The other sections are as before.
+    assert!(card(&page(addr, PATH), "recommended").contains("<ol"));
+}
+
 #[test]
 fn the_today_page_shows_the_albums_drawn_for_the_utc_date() {
     let (addr, clock, config) = server("today", &Setup::Scored, None);
@@ -483,8 +570,13 @@ fn viewing_the_pages_writes_nothing() {
 fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
     let (addr, clock, config) = server("overview", &Setup::Scored, None);
     let body = page(addr, PATH);
-    assert_eq!(cards(&body), ["today", "recommended", "missing"], "{body}");
+    assert_eq!(
+        cards(&body),
+        ["lately", "today", "recommended", "missing"],
+        "{body}"
+    );
     let heads = [
+        ("lately", LATELY, lately(&config)),
         ("today", TODAY, drawn(&config, &clock)),
         ("recommended", RECOMMENDED, listed(addr, false, 100)),
         ("missing", MISSING, listed(addr, true, 25)),
@@ -503,6 +595,7 @@ fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
     assert!(drawn(&config, &clock).len() <= HEAD);
     // Each card says what it shows, the head of its section; its page says the rest.
     for (id, words, not) in [
+        ("lately", "the first 5", "The first 25 albums"),
         ("today", "its 5 highest places", "Up to 12 albums"),
         ("recommended", "its first 5 albums", "The first 100 albums"),
         ("missing", "the first 5", "The first 25 albums"),
@@ -598,7 +691,7 @@ fn every_other_request_to_its_path_is_refused_as_the_status_page_s_are() {
 }
 
 /// Each page's time and size on 1M generated releases scored from 4,000 seeds, as the
-/// lists' budget has it. Run with
+/// lists' budget has it, 200 of them played lately for the lately list. Run with
 /// `cargo test --release -p api --test recommendations_page -- --ignored budget --nocapture`.
 #[test]
 #[ignore = "a benchmark: generates and imports 1M releases"]
@@ -625,6 +718,9 @@ fn budget_of_the_page_on_1m_generated_releases() {
             let id = n * (RELEASES / SEEDS) + 1;
             Album {
                 plays: n % 7 * 20,
+                // Every 20th album, 200 of them, played in the last 30 days, for the lately
+                // list.
+                last_played: (n % 20 == 0).then(|| START - (n / 20 % 30).cast_signed() * 86_400),
                 ..album(
                     &format!("Artist {}", id % (RELEASES / 2) + 1),
                     &format!("Generated Release Number {id}"),
