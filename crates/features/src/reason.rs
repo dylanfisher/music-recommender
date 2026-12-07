@@ -15,7 +15,8 @@ struct Seeds {
     albums: &'static str,
     /// Before the styles.
     styles: &'static str,
-    /// After the seed's artist a related artist is related to.
+    /// At the end of a related artist's words, which name the seed's artist it is related
+    /// to: after "a group Cora Seed is in", not inside it.
     of: &'static str,
 }
 
@@ -91,12 +92,13 @@ fn phrased(connection: &Connection, seeds: &Seeds) -> String {
             of,
         } => {
             let artist = name(artist, "artist");
-            let of = format!("{}{}", name(of, "artist"), seeds.of);
-            match relation {
+            let of = name(of, "artist");
+            let words = match relation {
                 Relation::Alias => format!("{artist}, an alias of {of}"),
                 Relation::Member => format!("{artist}, a member of {of}"),
                 Relation::Group => format!("{artist}, a group {of} is in"),
-            }
+            };
+            words + seeds.of
         }
         Connection::Styles { styles } => {
             let styles: Vec<String> = styles.iter().map(|style| name(style, "style")).collect();
@@ -239,6 +241,39 @@ mod tests {
         assert_eq!(
             lately_words(&related),
             "Cora Alias, an alias of Cora Seed (played lately)"
+        );
+        let related = |relation| Connection::Related {
+            artist: named(22, "Cora Band"),
+            relation,
+            of: named(20, "Cora Seed"),
+        };
+        assert_eq!(
+            lately_words(&related(Relation::Member)),
+            "Cora Band, a member of Cora Seed (played lately)"
+        );
+        assert_eq!(
+            lately_words(&related(Relation::Group)),
+            "Cora Band, a group Cora Seed is in (played lately)"
+        );
+        let credit = Connection::Credit {
+            artist: named(23, "Dee Producer"),
+            role: Some("Producer".to_string()),
+            seed_roles: vec!["Producer".into()],
+            albums: 1,
+        };
+        assert_eq!(
+            lately_words(&credit),
+            "Producer: Dee Producer, Producer on 1 album played lately"
+        );
+        let label = Connection::Label {
+            label: named(31, "Seed Sub"),
+            via: Some(named(30, "Seed Records")),
+            albums: 2,
+        };
+        assert_eq!(
+            lately_words(&label),
+            "on Seed Sub (sublabel or parent of Seed Records), near 2 albums played lately from \
+             it"
         );
         let styles = Connection::Styles {
             styles: vec![named(5, "Made-Up Common")],
