@@ -193,8 +193,8 @@ asks for the rebuild; the player may send it again.
 A body over 32 MB is a 400 `too_large`.
 A profile kept asks the service to score the library again. The rebuild runs on a thread of
 its own, which the reply doesn't wait for, and writes a new list only when the catalog or what
-the score reads from the profile changed (the albums' release ids, plays, loves, ratings,
-artists and titles). `key`, `last_played` and `skips` are read only by
+the score reads from the profile changed (the albums' release ids, plays, loves, track counts,
+ratings, artists and titles). `key`, `last_played` and `skips` are read only by
 [Rediscover](#rediscover), so a profile that changes only them rebuilds nothing. The reply's shape doesn't change with it ([ADR 0026](decisions/0026-catalog-candidates-and-scores.md), The rebuild).
 
 ## Community values
@@ -530,8 +530,8 @@ suggested through their albums the library doesn't have (`missing`).
   move an album from one page to another.
 - **A seed list's first request takes as long as a pass over the catalog,** about half a
   minute on the owner's catalog, and the reply waits. Its list is then kept, and later pages
-  and requests answer at once, until the profile's albums (their plays, loves, ratings,
-  names or tags) or the catalog change. One seed list is
+  and requests answer at once, until the profile's albums (their plays, loves, track counts,
+  ratings, names or tags) or the catalog change. One seed list is
   computed at a time: a second request waits for the first. At most 4 requests compute or
   wait for a seed list at once (`api::SEED_REQUESTS`); one more is refused at once with a
   503 `busy`, and the player asks again later. A request for a list already kept never

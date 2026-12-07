@@ -382,8 +382,8 @@ pub(crate) fn inputs(
 
 // A change to what `profile_inputs` reads or to the rows `row` and `stored_reason` write
 // that changes a stored list needs a bump of `score::VERSION`.
-/// What the score reads from `profile`: each album's release id, plays, loves and rating,
-/// which make the seeds and their weights, and its artist and title, which the exclusions
+/// What the score reads from `profile`: each album's release id, plays, loves, track count
+/// and rating, which make the seeds and their weights, and its artist and title, which the exclusions
 /// match. One JSON array for each album, sorted, so the same albums in another order are the
 /// same inputs. Its `key`, `last_played` and `skips` are Rediscover's alone (ADR 0034), so a
 /// profile that changes only them rebuilds nothing.
@@ -396,6 +396,7 @@ fn profile_inputs(profile: &Profile) -> String {
                 album.discogs_release_id,
                 album.plays,
                 album.loved,
+                album.track_count,
                 album.rating,
                 album.artist,
                 album.title

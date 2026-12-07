@@ -1,6 +1,6 @@
 //! The library's side of the catalog connections (recommendations.md, Catalog connections):
 //! the seeds, which are the profile's albums tagged with a release the catalog has, each
-//! weighted by its plays, loves and rating, and what they share with other releases: the
+//! weighted by its listens and rating, and what they share with other releases: the
 //! people on them, their labels' families by year, their artists' aliases, groups and
 //! members, and their styles (ADR 0026). Read once from the catalog; a score of any subset
 //! of the seeds reads it again from memory.
@@ -79,7 +79,7 @@ const WEAK_ROLES: [&str; 41] = [
     "sleeve",
 ];
 
-/// The plays a loved track counts as in a seed's weight.
+/// The plays a loved track counts as in a seed's listens.
 const LOVED_PLAYS: u64 = 10;
 
 /// How much a star of rating above or below 3 raises or lowers a seed's weight.
@@ -99,7 +99,7 @@ pub(crate) enum Role {
 pub struct Seed {
     /// The release it is tagged with.
     pub release_id: u64,
-    /// Its weight from plays, loves and rating, before a score scales the seeds' weights
+    /// Its weight from listens and rating, before a score scales the seeds' weights
     /// to a mean of 1.
     pub weight: f64,
     /// The release's artists.
@@ -184,7 +184,7 @@ impl Seeds {
             let Some(release_id) = album.discogs_release_id else {
                 continue;
             };
-            let weight = weight(album.plays, album.loved, album.rating);
+            let weight = weight(album.plays, album.loved, album.track_count, album.rating);
             if let Some(&place) = places.get(&release_id) {
                 order[place].1 = order[place].1.max(weight);
             } else {
@@ -407,17 +407,25 @@ fn role_weight(name: &str) -> f64 {
     }
 }
 
-/// A seed's weight from its album's plays, loved tracks and rating from 1 to 5: 1 for an
-/// album in the library, plus the log of its plays with each loved track as
-/// `LOVED_PLAYS` plays, so a seed without plays still counts and a much-played one counts
-/// a few times more; then raised or lowered by `RATING_STEP` a star from 3.
-fn weight(plays: u64, loved: u32, rating: Option<u8>) -> f64 {
+/// How many times an album was heard through: its tracks' plays, with each loved track as
+/// `LOVED_PLAYS` plays, over its track count, so 2 tracks played 40 times are 20 listens
+/// and 20 tracks played 40 times are 2 (ADR 0043). The profile accepts a track count of 0,
+/// which counts as 1 here rather than dividing by 0.
+fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "plays far below 2^52; the log needs no more"
+        reason = "plays far below 2^52; the weight needs no more"
     )]
     let plays = plays.saturating_add(u64::from(loved) * LOVED_PLAYS) as f64;
-    let weight = 1.0 + plays.ln_1p();
+    plays / f64::from(track_count.max(1))
+}
+
+/// A seed's weight from its album's listens and rating from 1 to 5: 1 for an album in the
+/// library, plus the log of its listens, so a seed without plays still counts and a
+/// much-played one counts a few times more; then raised or lowered by `RATING_STEP` a star
+/// from 3.
+fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
+    let weight = 1.0 + listens(plays, loved, track_count).ln_1p();
     match rating {
         Some(rating) => weight * (1.0 + RATING_STEP * (f64::from(rating) - 3.0)),
         None => weight,
@@ -426,7 +434,7 @@ fn weight(plays: u64, loved: u32, rating: Option<u8>) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{WEAK_ROLE, distinct, role_weight, weight};
+    use super::{WEAK_ROLE, distinct, listens, role_weight, weight};
 
     #[test]
     fn a_label_a_release_lists_twice_is_one_label_in_its_first_place() {
@@ -445,15 +453,26 @@ mod tests {
     }
 
     #[test]
+    fn an_album_s_listens_are_its_plays_over_its_tracks() {
+        // 2 tracks played 40 times are 20 listens, 20 tracks played 40 times are 2.
+        assert!((listens(40, 0, 2) - 20.0).abs() < 1e-12);
+        assert!((listens(40, 0, 20) - 2.0).abs() < 1e-12);
+        // A loved track counts as ten plays.
+        assert!((listens(0, 2, 4) - listens(20, 0, 4)).abs() < 1e-12);
+        // The profile accepts a track count of 0, which counts as 1.
+        assert!((listens(5, 0, 0) - 5.0).abs() < 1e-12);
+        // So the short album heard often weighs more than the long one heard twice.
+        assert!(weight(40, 0, 2, None) > weight(40, 0, 20, None));
+    }
+
+    #[test]
     fn a_seed_weighs_by_plays_loves_and_rating() {
         // An album without plays still counts.
-        assert!((weight(0, 0, None) - 1.0).abs() < 1e-12);
-        assert!((weight(100, 0, None) - (1.0 + 101f64.ln())).abs() < 1e-12);
-        // A loved track counts as ten plays.
-        assert!((weight(0, 2, None) - weight(20, 0, None)).abs() < 1e-12);
+        assert!((weight(0, 0, 1, None) - 1.0).abs() < 1e-12);
+        assert!((weight(100, 0, 1, None) - (1.0 + 101f64.ln())).abs() < 1e-12);
         // 5 stars is 1.4 times, 1 star 0.6 times, 3 stars as unrated.
-        assert!((weight(0, 0, Some(5)) - 1.4).abs() < 1e-12);
-        assert!((weight(0, 0, Some(1)) - 0.6).abs() < 1e-12);
-        assert!((weight(9, 0, Some(3)) - weight(9, 0, None)).abs() < 1e-12);
+        assert!((weight(0, 0, 1, Some(5)) - 1.4).abs() < 1e-12);
+        assert!((weight(0, 0, 1, Some(1)) - 0.6).abs() < 1e-12);
+        assert!((weight(9, 0, 1, Some(3)) - weight(9, 0, 1, None)).abs() < 1e-12);
     }
 }

@@ -252,6 +252,13 @@ fn the_same_seeds_rebuild_nothing_and_a_changed_seed_rebuilds() {
         panic!("not rebuilt");
     };
     assert_eq!(computed.finished_at, clock.seconds());
+    // So does another track count, which the plays are divided by.
+    let longer = Album {
+        track_count: 2,
+        ..tagged(2001, 4)
+    };
+    keep(&config, vec![tagged(1003, 0), longer]);
+    assert!(matches!(run(&config, &clock), Summary::Built(_)));
     // So does a seed gone.
     keep(&config, vec![tagged(2001, 4)]);
     let Summary::Built(computed) = run(&config, &clock) else {
