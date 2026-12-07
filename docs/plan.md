@@ -1007,7 +1007,7 @@ in ADR 0047. Built after phases 17 and 18.
       source in `~/projects/music-player`, read only), index tracks and missing positions
       included. A master's album uses its main release. Tests against the local stub.
 - [ ] **19.2 The button.** A Download button on each album of the recommendations pages: a
-      form POST guarded as the backup page's are ([ADR 0040](decisions/0040-the-backup-page.md)),
+      form POST guarded as the pages' forms are ([ADR 0040](decisions/0040-status-page-forms.md)),
       answered with a 303. It queues the job through the code `/v1/downloads/create` uses,
       with `source: "recommendation"` and the `flac` policy. An album with a job that isn't
       terminal shows the job's state in place of the button; a failed fetch or a refused
