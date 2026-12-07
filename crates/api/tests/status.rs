@@ -391,6 +391,16 @@ fn shows_the_scores_in_use() {
         std::time::SystemTime::UNIX_EPOCH,
     )
     .unwrap();
+    // The same album played twice more, a day later.
+    let played = String::from_utf8(serde_json::to_vec(&profile).unwrap())
+        .unwrap()
+        .replace("\"plays\":3", "\"plays\":5");
+    features::profile::keep(
+        &features::profile::parse(played.as_bytes()).unwrap(),
+        &config.data_dir,
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(24),
+    )
+    .unwrap();
     let Ok(features::rescore::Summary::Built(computed)) =
         features::rescore::run(&config, &clock, &mut |_| {})
     else {
@@ -404,6 +414,7 @@ fn shows_the_scores_in_use() {
             computed.candidates
         ),
         "<dt>Rebuilding</dt><dd>no</dd>".to_string(),
+        "<dt>History of plays</dt><dd>1 day, 1 album</dd>".to_string(),
     ] {
         assert!(page.body.contains(&line), "{line}\n{}", page.body);
     }

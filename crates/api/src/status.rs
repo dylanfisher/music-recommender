@@ -109,10 +109,12 @@ fn backups(status: &Status) -> String {
     )
 }
 
-/// The scores' card: the list in use and whether a rebuild runs.
+/// The scores' card: the list in use, whether a rebuild runs, and the history of plays the
+/// lately list is scored from.
 fn scores(status: &Status) -> String {
     let items = item("List", &escape(&status.scores_words()))
-        + &item("Rebuilding", &escape(&status.scores.running_words()));
+        + &item("Rebuilding", &escape(&status.scores.running_words()))
+        + &item("History of plays", &escape(&status.scores.history_words()));
     page::card(
         "scores",
         "Scores",

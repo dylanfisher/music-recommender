@@ -184,6 +184,7 @@ fetch or import running: no
 catalog: none yet
 scores: none yet
 scores rebuilding: no
+history of plays: none yet
 backups: off, the config has no [backup] table
 backup running: no
 last backup failure: none"

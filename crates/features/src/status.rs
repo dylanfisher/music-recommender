@@ -10,6 +10,7 @@ use catalog::backup as stored_backup;
 use catalog::build::{self, State};
 use catalog::community::{Progress, QueueView, Reading};
 use catalog::discogs::{Catalog, Summary};
+use catalog::history::{Counts as HistoryCounts, History};
 use catalog::score::{self, Computed, Scores};
 // The community database, for the API tests, which write their fixtures through it as the
 // downloads tests write theirs through `download::Downloads`.
@@ -70,6 +71,8 @@ pub struct ScoresStatus {
     pub running: Result<bool, String>,
     /// What the list in use was computed from and what came of it.
     pub computed: Result<Reading<Computed>, String>,
+    /// The days and albums in the history of plays, which the lately list is scored from.
+    pub history: Result<Reading<HistoryCounts>, String>,
 }
 
 /// The dumps' and the import's part of the status.
@@ -389,9 +392,17 @@ fn scores(config: &Config) -> ScoresStatus {
             Reading::Open(scores) => Reading::Open(scores.computed()?),
         })
     });
+    let history = History::open_read_only(data_dir).and_then(|reading| {
+        Ok(match reading {
+            Reading::Missing => Reading::Missing,
+            Reading::OtherShape => Reading::OtherShape,
+            Reading::Open(history) => Reading::Open(history.counts()?),
+        })
+    });
     ScoresStatus {
         running: score::running(data_dir).map_err(|error| RescoreError::from(error).to_string()),
         computed: computed.map_err(|error| error.to_string()),
+        history: history.map_err(|error| error.to_string()),
     }
 }
 
@@ -462,9 +473,10 @@ impl fmt::Display for Status {
         self.write_dumps(f)?;
         writeln!(
             f,
-            "\nscores: {}\nscores rebuilding: {}",
+            "\nscores: {}\nscores rebuilding: {}\nhistory of plays: {}",
             self.scores_words(),
-            self.scores.running_words()
+            self.scores.running_words(),
+            self.scores.history_words()
         )?;
         self.write_backups(f)
     }
@@ -560,6 +572,27 @@ impl ScoresStatus {
             Ok(true) => "yes".to_string(),
             Ok(false) => "no".to_string(),
             Err(error) => format!("can't be checked: {error}"),
+        }
+    }
+
+    /// The history of plays, in words: `12 days, 48 albums`.
+    #[must_use]
+    pub fn history_words(&self) -> String {
+        let plural = |n: u64| if n == 1 { "" } else { "s" };
+        match &self.history {
+            Err(error) => format!("can't be read: {error}"),
+            Ok(Reading::Missing) => "none yet".to_string(),
+            Ok(Reading::OtherShape) => {
+                "its tables are from another version; the next profile kept starts it again"
+                    .to_string()
+            }
+            Ok(Reading::Open(counts)) => format!(
+                "{} day{}, {} album{}",
+                counts.days,
+                plural(counts.days),
+                counts.albums,
+                plural(counts.albums)
+            ),
         }
     }
 }
