@@ -973,22 +973,19 @@ ADR 0045.
 
 ### 18. The recommendations page's sub-pages
 
-The owner (2026-12-06): "recommendations need a sub navigation so that recomenddations is an
-overview, and today, recomended, missing, etc. are sub-tabs/pages otherwise its too long. make
-all links open in a new tab." Decisions go in ADR 0046, which amends 0044. Built beside
-phase 17; 17.3 lands on top of it.
+Result (2026-12-06, [ADR 0046](decisions/0046-the-recommendations-sub-pages.md)): the owner
+found the one page too long. `GET /status/recommendations` is an overview of each section's
+first 5 albums with a "See all" link where a section holds more, and each section has a page,
+`/status/recommendations/today`, `/recommended` and `/missing`, under a second row of tabs.
+The sections are one enum, so a new one is one entry. Every Discogs link of the pages opens in
+a new tab. A GET of an unknown path below the overview is a 404. On the generated 1M releases
+the overview takes 38 ms and 16 KB, Today 13 ms, Recommended 8 ms and 64 KB, Missing 29 ms,
+against 200 ms and 300 KB. The gate: one `/code-review high` round, seven nits, all fixed; one
+cleanup review, five of six applied.
 
-- [ ] **18.1 Sub-pages.** `GET /status/recommendations` becomes an overview: each section's
-      first 5 albums and a link to the section's page. Each section has a page of its own,
-      `/status/recommendations/today`, `/recommended` and `/missing`, holding what the section
-      holds now. A second row of tabs under the pages' tabs names the overview and the
-      sections and marks the one open. The sections are listed once, so phase 17's lately
-      list is one more entry. Tests over `TcpStream`; an unknown sub-page answers 404.
-- [ ] **18.2 Links in a new tab.** Every link that leaves the service, the Discogs links of
-      all the pages, opens in a new tab (`target="_blank" rel="noopener"`), from the one
-      function that writes them. The pages' own tabs stay in the tab.
-- [ ] **18.3 Docs.** ADR 0046, api.md's Status page section, recommendations.md.
-- [ ] **Budgets:** each page under 200 ms on the generated 1M releases, under 300 KB.
+Deferred: the overview reads the list once a section; the "being rebuilt" state still has no
+test over HTTP.
+
 - [ ] **Checkpoint (owner):** open the overview and each sub-page from each Mac.
 
 ### 19. A download from the page
@@ -1019,6 +1016,8 @@ in ADR 0047. Built after phases 17 and 18.
 
 ## Waiting on the owner
 
+- **Phase 18 checkpoint:** open the recommendations overview and each sub-page from each Mac,
+  macOS 12's Safari included, and see the Discogs links open in a new tab.
 - **Phase 16 checkpoint:** open `/status/recommendations` from each Mac, macOS 12's Safari
   included, in light and dark, and follow the Discogs links.
 - **Phase 15 checkpoint:** judge the library's list, now scored from listens; the evaluation's
