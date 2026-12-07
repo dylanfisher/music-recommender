@@ -925,28 +925,26 @@ fix to try if it fails again with nothing overlapping.
 
 ### 16. The recommendations page
 
-The owner (2026-12-06): "look up and find connections and recommendations within the
-recommender HTML UI itself", "all recomendations should have links back to discogs release".
-A third tab beside Status and Backups, `GET /status/recommendations`, in the pages' look
-([ADR 0041](decisions/0041-the-pages-look.md)) and open as they are
-([ADR 0031](decisions/0031-status-page-without-sign-in.md)). It reads the stored library list
-and changes nothing. Decisions go in ADR 0044. Not the player's contract: no `/v1` reply
-changes.
+Result (2026-12-06, `92ce493`, [ADR 0044](decisions/0044-the-recommendations-page.md)): a third
+tab, `GET /status/recommendations`, open as the other pages are and changing nothing. Today
+holds up to 12 albums drawn from the list's first 300, seeded by the UTC date and weighed by
+each album's stored rank, one an artist (Various Artists counting as none) and two a label;
+below it the list's first 100 and the first 25 of the `missing` filter. Each title links to
+the album's Discogs page. No `/v1` reply changed. On the generated 1M releases the page takes
+37 ms (64 ms under a load of 20) and 66,806 bytes, against 200 ms and 300 KB. The "being
+rebuilt" state has no test over HTTP: no helper holds the rebuild's lock. The gate: one
+`/code-review high` round, six nits, five fixed and one recorded; one `/simplify`, five
+cleanups.
 
-- [ ] **16.1 The page.** The first 100 albums of the library's list with the list's own caps:
-      rank, artists, title, year, label, styles, the rating with its votes, have and want, and
-      each reason's words. The title links to the album's Discogs page, a master's or a
-      release's, through the one function the status page's scrape rows already use. Its
-      states: no profile, no catalog, a list being scored. Tests over `TcpStream`, as the
-      status page's.
-- [ ] **16.2 Today.** Above the list, 12 albums drawn for the day from the list's first 300:
-      the draw is seeded by the UTC date, favors the higher ranks and takes one album an
-      artist and two a label, so the page changes each day without a choice by the owner. The
-      clock is injected. Tests: one date gives one draw, the next date another, the caps hold.
-- [ ] **16.3 Missing.** A section of the first 25 albums of the list's `missing` filter:
-      albums the library lacks by the artists it has.
-- [ ] **16.4 Docs.** api.md's Status page section, recommendations.md's status page section.
-- [ ] **Budgets:** the page under 200 ms on the generated 1M releases, under 300 KB.
+Deferred: the page reads the list twice, once for the first 300 and once for the missing
+albums; `reason::name` and `sort::values` are public for the page alone; four places each list
+the pages; Rediscover and its route each declare their own `DAY`; Rediscover's draw hashes
+text with FNV-1a, which made the day's draw follow the list's order before it was replaced
+here. The scrape test phase 15 deferred fails about one run in two under `./scripts/test
+--nice` (5 test threads, utility priority) with the machine loaded, at `8a87ae9` as well, with
+`Busy(…/sync.lock)` on the test's second `sync::run` and no other test run in the worktree: a
+lock held past the first run's return is the cause to look for.
+
 - [ ] **Checkpoint (owner):** open the page from each Mac and follow the links.
 
 ### 17. What was played lately
@@ -975,6 +973,8 @@ ADR 0045.
 
 ## Waiting on the owner
 
+- **Phase 16 checkpoint:** open `/status/recommendations` from each Mac, macOS 12's Safari
+  included, in light and dark, and follow the Discogs links.
 - **Phase 15 checkpoint:** judge the library's list, now scored from listens; the evaluation's
   gain over the old weight is a few albums, so the list itself decides.
 - **Phase 7 checkpoint:** `curl` the new routes from another Mac, 7.2's included, and judge
