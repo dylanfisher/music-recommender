@@ -900,6 +900,86 @@ read; fixed with a test. Built by the orchestrator, without a builder.
 
 - [ ] **Checkpoint (owner):** open both pages from each Mac, in light and dark.
 
+### 15. Seeds weighed by listens
+
+The owner (2026-12-06): "i want to focus more on automatic recommendations based on my listen
+history, rather than finding and selecting myself. i want it to be organic and generative
+based on my listening counts", and of an album's summed track plays: "if an album has 2 tracks
+and i listen to it 20 times that should be important". The seed weight of
+[ADR 0026](decisions/0026-catalog-candidates-and-scores.md) is `1 + ln(1 + plays)`: the most
+played album (2,676 plays) counts 8.9 times an album never played, and 4,321 of the 6,575
+albums have no plays, so the lists follow what the library holds more than what is played.
+Decisions go in ADR 0043, which amends 0026's seed weight.
+
+- [ ] **15.1 Listens.** In `features::seed`: an album's listens are its plays, with each loved
+      track as `LOVED_PLAYS`, divided by its track count, so 2 tracks played 40 times are 20
+      listens and 20 tracks played 40 times are 2. The profile's digest in `rescore` reads the
+      track count too, and `score::VERSION` rises so the stored list is scored again. Tests:
+      the two albums above; a track count of 0 is refused or counts as 1, whichever the
+      profile's checks already give.
+- [ ] **15.2 The curve.** The weight grows with the root of the listens above a small floor
+      for an album never played, in place of the log above 1; the rating factor stays. Tests
+      for the floor, the root and the rating.
+- [ ] **15.3 The evaluation counts the played.** `evaluate` also reports how many of the hidden
+      albums with plays come back in each top, since a list that follows plays is judged by
+      the albums that are played. Tests on the fixture.
+- [ ] **15.4 The values, on the real library.** Run `evaluate` (seed 1, about 50 s, `nice`;
+      it writes nothing) with the old weight, and with floors of 0, 0.1 and 0.25 and the root
+      and a linear curve. Keep the values that bring back the most played hidden albums, and
+      record every row in ADR 0043.
+- [ ] **Budgets:** `evaluate` and `profile load` no slower than phase 4's 47 s and 54 s.
+- [ ] **Checkpoint (owner):** reinstall the agent and judge the library's list.
+
+### 16. The recommendations page
+
+The owner (2026-12-06): "look up and find connections and recommendations within the
+recommender HTML UI itself", "all recomendations should have links back to discogs release".
+A third tab beside Status and Backups, `GET /status/recommendations`, in the pages' look
+([ADR 0041](decisions/0041-the-pages-look.md)) and open as they are
+([ADR 0031](decisions/0031-status-page-without-sign-in.md)). It reads the stored library list
+and changes nothing. Decisions go in ADR 0044. Not the player's contract: no `/v1` reply
+changes.
+
+- [ ] **16.1 The page.** The first 100 albums of the library's list with the list's own caps:
+      rank, artists, title, year, label, styles, the rating with its votes, have and want, and
+      each reason's words. The title links to the album's Discogs page, a master's or a
+      release's, through the one function the status page's scrape rows already use. Its
+      states: no profile, no catalog, a list being scored. Tests over `TcpStream`, as the
+      status page's.
+- [ ] **16.2 Today.** Above the list, 12 albums drawn for the day from the list's first 300:
+      the draw is seeded by the UTC date, favors the higher ranks and takes one album an
+      artist and two a label, so the page changes each day without a choice by the owner. The
+      clock is injected. Tests: one date gives one draw, the next date another, the caps hold.
+- [ ] **16.3 Missing.** A section of the first 25 albums of the list's `missing` filter:
+      albums the library lacks by the artists it has.
+- [ ] **16.4 Docs.** api.md's Status page section, recommendations.md's status page section.
+- [ ] **Budgets:** the page under 200 ms on the generated 1M releases, under 300 KB.
+- [ ] **Checkpoint (owner):** open the page from each Mac and follow the links.
+
+### 17. What was played lately
+
+A profile holds each album's plays to date, not when they happened, and the service replaces
+the kept profile whole, so it can't tell this month's listening from last year's. Recording
+what each new profile adds gives the history without a change to the player. Decisions go in
+ADR 0045.
+
+- [ ] **17.1 The history.** When a profile is kept, each album's rise in plays and skips since
+      the profile before it is written with the day, in a database of its own in `catalog`. A
+      fall (a reset in the player) records nothing. The first profile records nothing. How an
+      album is told from one profile to the next (its key, or its release) follows what
+      ADRs 0025 and 0034 say of the key. The backup takes the new database.
+- [ ] **17.2 The lately list.** A list scored from the albums listened to in the last 30 days,
+      each weighed by its listens in them (phase 15's listens), a newer day counting more;
+      an album whose `last_played` is in the 30 days and has no recorded rise counts one
+      listen, so the list starts before the history does. Scored on the rebuild's thread when
+      a profile is kept, and kept on disk as the seed lists are.
+- [ ] **17.3 On the page.** The lately list's first 25 albums at the top of phase 16's page,
+      each reason naming what was played; when nothing was played in the 30 days, one line
+      that says so. The status page's Scores section shows the history's days and albums.
+- [ ] **Budgets:** keeping a profile no more than 50 ms slower; the lately list scored in
+      under 30 s on the generated 1M releases with 200 albums played.
+- [ ] **Checkpoint (owner):** after a week of listening, judge the lately list.
+
 ## Waiting on the owner
 
 - **Phase 7 checkpoint:** `curl` the new routes from another Mac, 7.2's included, and judge
