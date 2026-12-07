@@ -1,7 +1,7 @@
 //! The evaluation (recommendations.md, Lists and evaluation; ADR 0027): a tenth of the tagged
 //! albums hidden by a seed, the whole library's list scored in memory from the rest, and how
-//! near its top the hidden ones come back, by the catalog score alone and with the community
-//! values weighed in (ADR 0032). A change to a weight is judged by these numbers first. It
+//! near its top the hidden ones come back, all of them and those with plays (ADR 0043), by
+//! the catalog score alone and with the community values weighed in (ADR 0032). A change to a weight is judged by these numbers first. It
 //! writes nothing: the stored list is `rescore`'s.
 //!
 //! The split is by candidate, so the pressings of one master are hidden or kept together; a
@@ -70,6 +70,8 @@ pub struct Hidden {
     pub candidate: Candidate,
     /// How many profile albums are tagged with its releases.
     pub albums: usize,
+    /// Whether one of those albums has plays.
+    pub played: bool,
     /// Its rank in the list from 1, `None` when it isn't in it.
     pub rank: Option<usize>,
     /// Its rank in the weighed list from 1, `None` when it isn't in it.
@@ -92,6 +94,8 @@ pub struct Report {
     seeds: usize,
     candidates: usize,
     counts: Counts,
+    /// The counts of the counted hidden candidates that are played.
+    played: Counts,
     /// The community values' weight.
     weight: f64,
     /// How many of the counted hidden candidates have community values.
@@ -100,6 +104,8 @@ pub struct Report {
     with_values: usize,
     /// The counts in the list with the community values weighed in.
     weighed: Counts,
+    /// The counts of the played in that list.
+    weighed_played: Counts,
     took: Duration,
 }
 
@@ -153,12 +159,14 @@ impl fmt::Display for Report {
             self.seeds, self.candidates
         )?;
         writeln!(f, "found: {}", self.counts)?;
+        writeln!(f, "found of the played: {}", self.played)?;
         writeln!(
             f,
             "community values at weight {}: {} of the {} hidden, {} of the {} candidates",
             self.weight, self.hidden_with_values, self.counts.of, self.with_values, self.candidates
         )?;
         writeln!(f, "found with them: {}", self.weighed)?;
+        writeln!(f, "found of the played with them: {}", self.weighed_played)?;
         write!(f, "took {:.1} s", self.took.as_secs_f64())
     }
 }
@@ -272,8 +280,13 @@ pub fn run(config: &Config, clock: &dyn Clock, seed: u64) -> Result<Report, Eval
         .iter()
         .filter(|hidden| !hidden.named)
         .collect();
-    let ranks = |rank: fn(&Hidden) -> Option<usize>| -> Vec<Option<usize>> {
-        counted.iter().map(|&hidden| rank(hidden)).collect()
+    let played: Vec<&Hidden> = counted
+        .iter()
+        .copied()
+        .filter(|hidden| hidden.played)
+        .collect();
+    let ranks = |of: &[&Hidden], rank: fn(&Hidden) -> Option<usize>| -> Vec<Option<usize>> {
+        of.iter().map(|&hidden| rank(hidden)).collect()
     };
     Ok(Report {
         seed,
@@ -283,11 +296,13 @@ pub fn run(config: &Config, clock: &dyn Clock, seed: u64) -> Result<Report, Eval
         named: ranked.hidden.len() - counted.len(),
         seeds: ranked.seeds,
         candidates: ranked.list.len(),
-        counts: Counts::new(&ranks(|hidden| hidden.rank)),
+        counts: Counts::new(&ranks(&counted, |hidden| hidden.rank)),
+        played: Counts::new(&ranks(&played, |hidden| hidden.rank)),
         weight,
         hidden_with_values: counted.iter().filter(|hidden| hidden.has_values).count(),
         with_values: ranked.with_values,
-        weighed: Counts::new(&ranks(|hidden| hidden.weighed_rank)),
+        weighed: Counts::new(&ranks(&counted, |hidden| hidden.weighed_rank)),
+        weighed_played: Counts::new(&ranks(&played, |hidden| hidden.weighed_rank)),
         // A clock set back while it ran reads as no time: the time is for reading, and
         // the numbers above stand without it.
         took: clock
@@ -351,7 +366,9 @@ pub fn rank<S: BuildHasher>(
     community: Option<&Community>,
     weight: f64,
 ) -> Result<Ranked, EvaluateError> {
-    let mut albums: HashMap<Candidate, usize> = hidden.iter().map(|&c| (c, 0)).collect();
+    // Each hidden candidate's albums and whether one has plays.
+    let mut albums: HashMap<Candidate, (usize, bool)> =
+        hidden.iter().map(|&c| (c, (0, false))).collect();
     let mut kept = Vec::new();
     for album in &profile.albums {
         let candidate = match album.discogs_release_id {
@@ -359,7 +376,10 @@ pub fn rank<S: BuildHasher>(
             None => None,
         };
         match candidate.and_then(|candidate| albums.get_mut(&candidate)) {
-            Some(count) => *count += 1,
+            Some((count, played)) => {
+                *count += 1;
+                *played |= album.plays > 0;
+            }
             None => kept.push(album.clone()),
         }
     }
@@ -394,10 +414,11 @@ pub fn rank<S: BuildHasher>(
     let weighed_ranks = ranks_in(weighed.iter().copied());
     let mut hidden = albums
         .into_iter()
-        .map(|(candidate, albums)| {
+        .map(|(candidate, (albums, played))| {
             Ok(Hidden {
                 candidate,
                 albums,
+                played,
                 rank: ranks.get(&candidate).copied(),
                 weighed_rank: weighed_ranks.get(&candidate).copied(),
                 has_values: values.contains_key(&candidate),
@@ -476,10 +497,12 @@ mod tests {
             seeds: 3551,
             candidates: 120_000,
             counts: Counts::new(&[Some(1), Some(150), None]),
+            played: Counts::new(&[Some(150), None]),
             weight: 0.5,
             hidden_with_values: 2,
             with_values: 30_000,
             weighed: Counts::new(&[Some(1), Some(90), Some(700)]),
+            weighed_played: Counts::new(&[Some(90), Some(700)]),
             took: Duration::from_millis(1250),
         };
         assert_eq!(
@@ -488,9 +511,13 @@ mod tests {
              left out: 2 of them, which a kept album's artist and title exclude\n\
              scored from 3551 kept seeds: 120000 candidates\n\
              found: 1 of 3 in the top 100, 2 in the top 500, 2 anywhere, median rank 1\n\
+             found of the played: 0 of 2 in the top 100, 1 in the top 500, 1 anywhere, median \
+             rank 150\n\
              community values at weight 0.5: 2 of the 3 hidden, 30000 of the 120000 candidates\n\
              found with them: 2 of 3 in the top 100, 2 in the top 500, 3 anywhere, median rank \
              90\n\
+             found of the played with them: 1 of 2 in the top 100, 1 in the top 500, 2 \
+             anywhere, median rank 90\n\
              took 1.2 s"
         );
     }

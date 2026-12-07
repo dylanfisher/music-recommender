@@ -127,6 +127,40 @@ fn a_hidden_master_takes_all_its_albums_and_untagged_albums_stay() {
 }
 
 #[test]
+fn a_hidden_candidate_is_played_when_an_album_of_it_has_plays() {
+    let config = config("played");
+    let catalog = catalog_support::open(&config.data_dir);
+    let mut profile = every_release();
+    let unplayed = |album: &mut Album| {
+        if [Some(1001), Some(1002), Some(2003)].contains(&album.discogs_release_id) {
+            album.plays = 0;
+        }
+    };
+    profile.albums.iter_mut().for_each(unplayed);
+    // 1002, a pressing of master 100, played again.
+    let replayed = profile
+        .albums
+        .iter_mut()
+        .find(|album| album.discogs_release_id == Some(1002))
+        .unwrap();
+    replayed.plays = 1;
+    let hidden = [Candidate::Master(100), Candidate::Release(2003)].into();
+    let ranked = evaluate::rank(&profile, &catalog, &hidden, None, 1.0).unwrap();
+    let played: Vec<(Candidate, bool)> = ranked
+        .hidden
+        .iter()
+        .map(|hidden| (hidden.candidate, hidden.played))
+        .collect();
+    assert_eq!(
+        played,
+        [
+            (Candidate::Master(100), true),
+            (Candidate::Release(2003), false)
+        ]
+    );
+}
+
+#[test]
 fn a_hidden_album_is_neither_a_seed_nor_excluded_and_a_kept_one_still_excludes() {
     let config = config("excluded");
     let catalog = catalog_support::open(&config.data_dir);
@@ -289,12 +323,22 @@ fn run_reports_the_split_and_writes_nothing() {
         ),
         "{text}"
     );
+    // Every album has plays, so the played are all of them.
+    assert!(
+        text.contains(
+            "\nfound of the played: 1 of 1 in the top 100, 1 in the top 500, 1 anywhere, \
+             median rank 1\n"
+        ),
+        "{text}"
+    );
     // No community database, so the list with the community values is the same.
     assert!(
         text.contains(
             "\ncommunity values at weight 1: 0 of the 1 hidden, 0 of the 1 candidates\n\
              found with them: 1 of 1 in the top 100, 1 in the top 500, 1 anywhere, median \
-             rank 1\n"
+             rank 1\n\
+             found of the played with them: 1 of 1 in the top 100, 1 in the top 500, 1 \
+             anywhere, median rank 1\n"
         ),
         "{text}"
     );

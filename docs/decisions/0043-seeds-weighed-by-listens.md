@@ -51,6 +51,18 @@ listen to it 20 times that should be important".
   the floor keeps an album in the library, never played, from counting nothing.
 - **The rating's factor stays 0026's.**
 
+### The evaluation counts the played
+
+- **`evaluate` also counts the hidden candidates with plays,** those with an album tagged
+  with one of their releases that has a play, in each top, on a line after each `found`
+  line, `found of the played` and `found of the played with them`
+  ([ADR 0027](0027-evaluation-split.md)). A list that follows plays is judged by the albums that are played: an album never played
+  says little about what the owner likes, and a weight that follows plays should bring the
+  played ones back first. The counts of all the hidden stay, to show what a weight costs
+  the rest.
+- **The report is the command's alone.** No `/v1` reply and no page carries it, so the
+  player's strict decoding isn't touched.
+
 ## Alternatives considered
 
 - **Plays alone, as before** — rejected: the owner's words above.

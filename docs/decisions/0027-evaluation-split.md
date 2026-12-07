@@ -4,7 +4,8 @@
 - **Status:** accepted. Amends [0026](0026-catalog-candidates-and-scores.md) (the evaluation
   reads the seeds of the albums it keeps alone, not the whole profile's scored for a scope);
   amended by [0032](0032-community-in-the-score.md) (the hidden albums are counted in the list
-  with the community values too).
+  with the community values too) and [0043](0043-seeds-weighed-by-listens.md) (the hidden
+  albums with plays are counted apart too).
 
 ## Context
 
@@ -123,3 +124,8 @@ clock's, from opening the catalog to the last count.
   the list have values and counts them there on a second `found` line
   ([ADR 0032](0032-community-in-the-score.md), `evaluate`). The first `found` line is the
   catalog score's, as before.
+- 2026-12-06: the report counts the hidden candidates with plays, those with an album
+  tagged with one of their releases that has a play, on a line of their own after each
+  `found` line, `found of the played` and `found of the played with them`, in the same
+  words; a list that follows plays is judged by the albums that are played
+  ([ADR 0043](0043-seeds-weighed-by-listens.md)).
