@@ -5,7 +5,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use catalog::community::{
     Community, Failure, Listed, ListedKind, LockError, Request, RequestKind, Tier, Values, Versions,
@@ -235,10 +235,7 @@ fn run_planned(
     // A run killed while yielding left its time set; this run's pacer starts out sending.
     run.db.set_yielding(None)?;
     // Requests the last runs sent are still in Discogs's window, and its `Used` counts them.
-    let mut pacer = Pacer::default();
-    let now = clock.now();
-    let span_start = now.checked_sub(OURS_SPAN).unwrap_or(now);
-    pacer.seed(now, run.db.recent_sends(span_start)?);
+    let mut pacer = seeded_pacer(&run.db, clock.now())?;
     let result = run.drain(client, clock, limit, &mut pacer);
     // Nothing yields once the run ends, whatever the pacer last said: a run that stopped on
     // an error can have left the database behind it.
@@ -251,6 +248,19 @@ fn run_planned(
     let summary = result?;
     cleared?;
     Ok(summary)
+}
+
+/// A pacer at `now` that knows the sends `db` holds from the last `OURS_SPAN`: a sync run's,
+/// and the recommendations pages' Download button's, which go through the same pacing.
+///
+/// # Errors
+///
+/// When the sends can't be read.
+pub(crate) fn seeded_pacer(db: &Community, now: SystemTime) -> Result<Pacer, DatabaseError> {
+    let mut pacer = Pacer::default();
+    let span_start = now.checked_sub(OURS_SPAN).unwrap_or(now);
+    pacer.seed(now, db.recent_sends(span_start)?);
+    Ok(pacer)
 }
 
 /// One run's state: the database, what to queue after the library, where to log, and the

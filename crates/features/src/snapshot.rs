@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use catalog::community::Community;
 use catalog::discogs::{Catalog, CatalogError, Reading};
@@ -19,12 +19,11 @@ use primitives::{date, duration};
 // The client, for the API, which reaches the Discogs API through here.
 pub use sources::discogs::api::Client;
 use sources::discogs::api::{Credit, Outcome, Reply, Row, Tracklist};
-use sources::discogs::pacing::{OURS_SPAN, Pacer};
 
 use crate::candidate::Candidate;
 use crate::clock::Clock;
 use crate::download::{MAX_TRACKS, NewJob, Policy, Release, Source, Track};
-use crate::sync::REQUESTS_SPAN;
+use crate::sync::{self, REQUESTS_SPAN};
 
 /// The policy a job queued from the recommendations takes: the owner's library is FLAC.
 const POLICY: Policy = Policy::Flac;
@@ -181,19 +180,12 @@ fn fetch(
 ) -> Result<Reply<Tracklist>, Problem> {
     let mut db = Community::open(&config.data_dir)?;
     let now = clock.now();
-    let mut pacer = Pacer::default();
-    pacer.seed(now, db.recent_sends(span_start(now))?);
-    let wait = pacer.wait(now);
+    let wait = sync::seeded_pacer(&db, now)?.wait(now);
     if !wait.is_zero() {
         clock.sleep(wait);
     }
     db.record_send(clock.now(), REQUESTS_SPAN)?;
     Ok(client.tracklist(release_id))
-}
-
-/// The start of the span of sends a pacer reads, `OURS_SPAN` before `now`.
-fn span_start(now: SystemTime) -> SystemTime {
-    now.checked_sub(OURS_SPAN).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// Why Discogs didn't send release `release_id`, for the page.
