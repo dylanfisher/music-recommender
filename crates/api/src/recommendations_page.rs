@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 
 use config::Config;
-use features::candidate::Candidate;
 use features::clock::Clock;
 use features::community::{self, Values};
 use features::list::{Filter, List, ListError, Of};
@@ -159,10 +158,8 @@ fn albums<'a>(
 /// year; its artists; its label and styles; each reason's words; and at the right its
 /// rating with its votes, have and want, when the sync has fetched them.
 fn row(album: &Listed, values: Option<&Values>) -> String {
-    let (kind, id) = match album.scored.candidate {
-        Candidate::Master(id) => ("master", id),
-        Candidate::Release(id) => ("release", id),
-    };
+    // The feedback's names for a candidate's kind are Discogs's paths for its page.
+    let (kind, id) = album.scored.candidate.kind_id();
     let year = album.year.map_or_else(String::new, |year| {
         format!(" <span class=\"muted\">{year}</span>")
     });
@@ -221,7 +218,7 @@ fn row(album: &Listed, values: Option<&Values>) -> String {
         "<li><div class=\"album\"><span><span class=\"muted\">{}.</span> {}{year}</span>\
          <span>{}</span>{about}{reasons}</div>{community}</li>\n",
         album.rank,
-        page::discogs_link(kind, id, &album.title),
+        page::discogs_link(kind.name(), id, &album.title),
         escape(&artists.join(", ")),
     )
 }
