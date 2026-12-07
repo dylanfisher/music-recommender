@@ -346,7 +346,8 @@ fn stored_list(config: &Config) -> Vec<(Candidate, f64)> {
 #[test]
 fn community_values_reorder_the_list_and_a_candidate_without_them_keeps_its_place() {
     let config = config("community");
-    keep(&config, vec![tagged(2001, 3), tagged(1003, 0)]);
+    // Both seeds played, so no candidate's catalog score is too low for the values to lift.
+    keep(&config, vec![tagged(2001, 3), tagged(1003, 1)]);
     let catalog = catalog_list(&config);
     assert!(catalog.len() > 3, "{catalog:?}");
     // The catalog's last is well rated and much owned and wanted; every other candidate but
@@ -389,7 +390,8 @@ fn community_values_reorder_the_list_and_a_candidate_without_them_keeps_its_plac
 fn weight_0_stores_the_catalog_s_list_and_another_weight_rebuilds() {
     let config = catalog_support::with_weight(&config("weight"), 0.0);
     let clock = FakeClock::new();
-    keep(&config, vec![tagged(2001, 3), tagged(1003, 0)]);
+    // Both seeds played, as in the test above.
+    keep(&config, vec![tagged(2001, 3), tagged(1003, 1)]);
     let catalog = catalog_list(&config);
     // The catalog's last is the best by its values.
     let fetched: Vec<_> = catalog

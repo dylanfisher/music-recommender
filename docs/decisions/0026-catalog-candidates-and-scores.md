@@ -12,8 +12,8 @@
   once the sync has listed its versions), [0032](0032-community-in-the-score.md) (a
   stored score is weighed by the community values; the inputs keep the weight) and
   [0034](0034-rediscover.md) (the profile's `key`, `last_played` and `skips` stay out of
-  the inputs) and [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by its listens,
-  its plays over its track count).
+  the inputs), and by [0043](0043-seeds-weighed-by-listens.md) (a seed weighs by the root of its
+  listens, its plays over its track count, above a floor).
 
 ## Context
 
@@ -77,14 +77,11 @@ catalog of 19.5M releases.
 
 - **A seed is a profile album tagged with a release the catalog has.** Untagged albums only
   exclude (ADR 0025). Two albums tagged with one release are one seed, at the greater weight.
-- **A seed weighs `(1 + ln(1 + listens)) × (1 + 0.2 × (rating − 3))`**, the
-  second factor only when it is rated (`features::seed`). Its listens are
-  `(plays + 10 × loved) / track count` ([ADR 0043](0043-seeds-weighed-by-listens.md)). The
-  1 is for being in the library, so a seed without plays still counts; the log makes an
-  album heard 100 times count 5.6 times an unplayed one, not 100 times; a loved track counts
-  as ten plays; and a rating
-  moves the weight from 0.6 times at 1 star to 1.4 times at 5, the prototype's step for its
-  artists. The prototype weighed an artist by `ln(1 + plays) + 0.25 × ln(1 + tracks)`; an
+- **A seed weighs `(0.1 + √listens) × (1 + 0.2 × (rating − 3))`**, the second factor
+  only when it is rated (`features::seed`). Its listens are `(plays + 10 × loved) / track
+  count`; the curve and its values are [ADR 0043](0043-seeds-weighed-by-listens.md)'s. A
+  loved track counts as ten plays, and a rating moves the weight from 0.6 times at 1 star
+  to 1.4 times at 5, the prototype's step for its artists. The prototype weighed an artist by `ln(1 + plays) + 0.25 × ln(1 + tracks)`; an
   album's track count says how long it is, not how much it is liked, so it is no bonus. The
   owner's albums have no loves or ratings yet, so plays decide until the player sends them;
   the 10 and the 0.2 are first values for 4f's evaluation to judge.
@@ -573,5 +570,6 @@ arguments and prints).
   ([ADR 0034](0034-rediscover.md)). Putting them in would rebuild the list, minutes of work,
   for a profile whose scores come out the same.
 - 2026-12-06: a seed's weight reads its listens, its plays and loves over its track count,
-  in place of its plays; the track count joins the profile's inputs
+  in place of its plays; the track count joins the profile's inputs; and the weight grows
+  with the root of the listens above a floor of 0.1, in place of the log above 1
   ([ADR 0043](0043-seeds-weighed-by-listens.md)).

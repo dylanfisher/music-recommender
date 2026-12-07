@@ -82,6 +82,14 @@ const WEAK_ROLES: [&str; 41] = [
 /// The plays a loved track counts as in a seed's listens.
 const LOVED_PLAYS: u64 = 10;
 
+/// What a seed never played weighs, before its rating: being in the library counts a
+/// little.
+const FLOOR: f64 = 0.1;
+
+/// The power of a seed's listens its weight grows with: 0.5, the root, so 100 listens
+/// count 10 and 400 count 20.
+const EXPONENT: f64 = 0.5;
+
 /// How much a star of rating above or below 3 raises or lowers a seed's weight.
 const RATING_STEP: f64 = 0.2;
 
@@ -420,12 +428,12 @@ fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
     plays / f64::from(track_count.max(1))
 }
 
-/// A seed's weight from its album's listens and rating from 1 to 5: 1 for an album in the
-/// library, plus the log of its listens, so a seed without plays still counts and a
-/// much-played one counts a few times more; then raised or lowered by `RATING_STEP` a star
-/// from 3.
+/// A seed's weight from its album's listens and rating from 1 to 5: `FLOOR` for an album
+/// in the library, plus its listens to the power `EXPONENT`, so the weight follows what is
+/// played and an album never played counts a little (ADR 0043); then raised or lowered by
+/// `RATING_STEP` a star from 3.
 fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
-    let weight = 1.0 + listens(plays, loved, track_count).ln_1p();
+    let weight = FLOOR + listens(plays, loved, track_count).powf(EXPONENT);
     match rating {
         Some(rating) => weight * (1.0 + RATING_STEP * (f64::from(rating) - 3.0)),
         None => weight,
@@ -434,7 +442,7 @@ fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{WEAK_ROLE, distinct, listens, role_weight, weight};
+    use super::{FLOOR, WEAK_ROLE, distinct, listens, role_weight, weight};
 
     #[test]
     fn a_label_a_release_lists_twice_is_one_label_in_its_first_place() {
@@ -466,13 +474,15 @@ mod tests {
     }
 
     #[test]
-    fn a_seed_weighs_by_plays_loves_and_rating() {
-        // An album without plays still counts.
-        assert!((weight(0, 0, 1, None) - 1.0).abs() < 1e-12);
-        assert!((weight(100, 0, 1, None) - (1.0 + 101f64.ln())).abs() < 1e-12);
+    fn a_seed_weighs_the_floor_and_the_root_of_its_listens_by_its_rating() {
+        // An album never played weighs the floor.
+        assert!((weight(0, 0, 1, None) - FLOOR).abs() < 1e-12);
+        // 100 listens are the floor and 10, 400 the floor and 20.
+        assert!((weight(100, 0, 1, None) - (FLOOR + 10.0)).abs() < 1e-12);
+        assert!((weight(800, 0, 2, None) - (FLOOR + 20.0)).abs() < 1e-12);
         // 5 stars is 1.4 times, 1 star 0.6 times, 3 stars as unrated.
-        assert!((weight(0, 0, 1, Some(5)) - 1.4).abs() < 1e-12);
-        assert!((weight(0, 0, 1, Some(1)) - 0.6).abs() < 1e-12);
+        assert!((weight(4, 0, 1, Some(5)) - 1.4 * (FLOOR + 2.0)).abs() < 1e-12);
+        assert!((weight(4, 0, 1, Some(1)) - 0.6 * (FLOOR + 2.0)).abs() < 1e-12);
         assert!((weight(9, 0, 1, Some(3)) - weight(9, 0, 1, None)).abs() < 1e-12);
     }
 }

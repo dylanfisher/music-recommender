@@ -41,10 +41,22 @@ listen to it 20 times that should be important".
   the list, and `score::VERSION` rose to 6 so a list stored by the old weight is scored
   again.
 
+### The curve
+
+- **A seed weighs `(FLOOR + listens^EXPONENT) × (1 + 0.2 × (rating − 3))`**, the second
+  factor only when it is rated, as before (`features::seed::weight`). `FLOOR` is 0.1 and
+  `EXPONENT` 0.5, the root: 100 listens count 10, 400 count 20, and an album never played
+  counts 0.1, a hundredth of the album heard 100 times. The log of 0026 made that album
+  count 5.6 times an unplayed one; the root makes the weights follow what is played, and
+  the floor keeps an album in the library, never played, from counting nothing.
+- **The rating's factor stays 0026's.**
+
 ## Alternatives considered
 
 - **Plays alone, as before** — rejected: the owner's words above.
 - **Refusing a track count of 0** — rejected, as above.
+- **The log of 0026 over the listens** — rejected: the owner's most played album, at 1 +
+  ln(1 + listens), would still count only a few times an album never played.
 - **The durations' sum for the album's length** — rejected: the plays are of tracks, not
   seconds, so the track count is what divides them into listens.
 

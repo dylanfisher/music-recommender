@@ -81,12 +81,12 @@ fn the_sweep_queues_the_library_s_artists_their_neighbors_and_masters_after_the_
             "/releases/2001",
             // The whole library's list, asked for when it was stored, in its order.
             "/releases/1001",
-            "/releases/2003",
             "/releases/2008",
+            "/releases/2003",
             "/releases/2005",
+            "/releases/2004",
             "/releases/2002",
             "/releases/2011",
-            "/releases/2004",
             // Ann Example, then her group and her alias at three quarters of her weight,
             // then Cora Seed, then the two producers credited on Cora Seed's album.
             "/artists/2/releases",
@@ -213,8 +213,8 @@ fn the_lists_asked_for_go_first_the_latest_ask_first_and_skip_what_was_fetched()
         [
             "/releases/2003",
             "/releases/2005",
-            "/releases/2011",
             "/releases/2004",
+            "/releases/2011",
             "/releases/2008",
             "/artists/2/releases",
         ]
