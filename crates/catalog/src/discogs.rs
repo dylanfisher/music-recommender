@@ -256,6 +256,7 @@ mod lookup {
         "SELECT label_id FROM release_label WHERE release_id = ?1 ORDER BY position LIMIT 1";
     pub(super) const FIRST_RELEASE: &str =
         "SELECT id FROM release WHERE master_id = ?1 ORDER BY id LIMIT 1";
+    pub(super) const MAIN_RELEASE: &str = "SELECT main_release FROM master WHERE id = ?1";
     pub(super) const LINKS_RELEASE: &str =
         "SELECT id, master_id, year, styles FROM release WHERE id = ?1";
     pub(super) const LINKS_ARTISTS: &str =
@@ -301,10 +302,11 @@ mod lookup {
 
     /// Every lookup with a name for a test's message.
     #[cfg(test)]
-    pub(super) const ALL: [(&str, &str); 22] = [
+    pub(super) const ALL: [(&str, &str); 23] = [
         ("a release's master", RELEASE_MASTER),
         ("a release's first label", FIRST_LABEL),
         ("a master's first release", FIRST_RELEASE),
+        ("a master's main release", MAIN_RELEASE),
         ("a release's links", LINKS_RELEASE),
         ("a release's artists", LINKS_ARTISTS),
         ("a release's labels", LINKS_LABELS),
@@ -408,6 +410,15 @@ impl Catalog {
     /// When the read fails.
     pub fn first_release(&self, master_id: u64) -> Result<Option<u64>, CatalogError> {
         self.one(lookup::FIRST_RELEASE, master_id)
+    }
+
+    /// A master's `main_release`, or `None` when the catalog has no master `master_id`.
+    ///
+    /// # Errors
+    ///
+    /// When the read fails.
+    pub fn main_release(&self, master_id: u64) -> Result<Option<u64>, CatalogError> {
+        self.one(lookup::MAIN_RELEASE, master_id)
     }
 
     /// The one value `sql` reads for the id `?1`, or `None` when it reads no row.
@@ -1155,6 +1166,8 @@ mod tests {
         let main_release = |id| catalog.master_entry(id).unwrap().map(|e| e.main_release);
         assert_eq!(main_release(2), Some(Some(6)));
         assert_eq!(main_release(1), None);
+        assert_eq!(catalog.main_release(2).unwrap(), Some(6));
+        assert_eq!(catalog.main_release(1).unwrap(), None);
         assert_eq!(
             catalog.release_entry(7).unwrap().unwrap().main_release,
             None
