@@ -902,33 +902,26 @@ read; fixed with a test. Built by the orchestrator, without a builder.
 
 ### 15. Seeds weighed by listens
 
-The owner (2026-12-06): "i want to focus more on automatic recommendations based on my listen
-history, rather than finding and selecting myself. i want it to be organic and generative
-based on my listening counts", and of an album's summed track plays: "if an album has 2 tracks
-and i listen to it 20 times that should be important". The seed weight of
-[ADR 0026](decisions/0026-catalog-candidates-and-scores.md) is `1 + ln(1 + plays)`: the most
-played album (2,676 plays) counts 8.9 times an album never played, and 4,321 of the 6,575
-albums have no plays, so the lists follow what the library holds more than what is played.
-Decisions go in ADR 0043, which amends 0026's seed weight.
+Result (2026-12-06, `9b48c6b`, [ADR 0043](decisions/0043-seeds-weighed-by-listens.md)): a seed
+weighs `0.25 + √listens`, its listens being its plays over its track count, in place of
+`1 + ln(1 + plays)`; `evaluate` also counts the hidden albums that were played. On the real
+library (seed 1) the played hidden albums come back 6 in the top 100 and 14 in the top 500,
+against 5 and 15 with the old weight, and 4 and 12 against 3 and 10 with the community values
+weighed in: a few albums of 147 on one split, so the owner's reading of the list decides. A
+floor of 0 lost 40 hidden albums from the list and was not kept. The played seeds hold 83% of
+the seeds' weight and the heaviest album 0.5%. `evaluate` took 52 s with the old weight and
+the new, over the 47 s budget before this phase; `profile load` is measured at the install.
+The gate: one `/code-review high` round, six nits, three fixed; one `/simplify`.
 
-- [ ] **15.1 Listens.** In `features::seed`: an album's listens are its plays, with each loved
-      track as `LOVED_PLAYS`, divided by its track count, so 2 tracks played 40 times are 20
-      listens and 20 tracks played 40 times are 2. The profile's digest in `rescore` reads the
-      track count too, and `score::VERSION` rises so the stored list is scored again. Tests:
-      the two albums above; a track count of 0 is refused or counts as 1, whichever the
-      profile's checks already give.
-- [ ] **15.2 The curve.** The weight grows with the root of the listens above a small floor
-      for an album never played, in place of the log above 1; the rating factor stays. Tests
-      for the floor, the root and the rating.
-- [ ] **15.3 The evaluation counts the played.** `evaluate` also reports how many of the hidden
-      albums with plays come back in each top, since a list that follows plays is judged by
-      the albums that are played. Tests on the fixture.
-- [ ] **15.4 The values, on the real library.** Run `evaluate` (seed 1, about 50 s, `nice`;
-      it writes nothing) with the old weight, and with floors of 0, 0.1 and 0.25 and the root
-      and a linear curve. Keep the values that bring back the most played hidden albums, and
-      record every row in ADR 0043.
-- [ ] **Budgets:** `evaluate` and `profile load` no slower than phase 4's 47 s and 54 s.
-- [ ] **Checkpoint (owner):** reinstall the agent and judge the library's list.
+Deferred: `a_list_is_swept_once_and_a_sync_without_a_catalog_fetches_the_library` failed once
+in a full run and never again in 300 runs alone; a sibling scrape test failed once in 180 runs
+of its file under load. The cause isn't confirmed. Each test's folder is a fixed path under
+`target/tmp` (`fresh_dir`, `crates/config/tests/support/setup.rs`), so two test runs in one
+worktree delete each other's data, which was reproduced; whether a second run overlapped the
+first failure isn't known. Run one test run a worktree at a time; a folder a process is the
+fix to try if it fails again with nothing overlapping.
+
+- [ ] **Checkpoint (owner):** judge the library's list after the install.
 
 ### 16. The recommendations page
 
@@ -982,6 +975,8 @@ ADR 0045.
 
 ## Waiting on the owner
 
+- **Phase 15 checkpoint:** judge the library's list, now scored from listens; the evaluation's
+  gain over the old weight is a few albums, so the list itself decides.
 - **Phase 7 checkpoint:** `curl` the new routes from another Mac, 7.2's included, and judge
   the lists and the reply shape in `docs/api.md` against the player's needs. The player's timeout
   for `/v1/recommendations` must allow a seed list's computation (about 90 s with 4 waiting).
