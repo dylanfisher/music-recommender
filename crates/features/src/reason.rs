@@ -8,15 +8,53 @@ use crate::seed::Relation;
 /// How many of the seeds' roles a credit's words name.
 const SEED_ROLES: usize = 2;
 
+/// How a reason names the seeds it comes from: the library's albums, or the albums played
+/// lately (ADR 0045).
+struct Seeds {
+    /// After a count of albums: "you have".
+    albums: &'static str,
+    /// Before the styles.
+    styles: &'static str,
+    /// After the seed's artist a related artist is related to.
+    of: &'static str,
+}
+
+/// The library's albums.
+const LIBRARY: Seeds = Seeds {
+    albums: "you have",
+    styles: "styles you play",
+    of: "",
+};
+
+/// The albums played lately, which the lately list is scored from.
+const LATELY: Seeds = Seeds {
+    albums: "played lately",
+    styles: "styles played lately",
+    of: " (played lately)",
+};
+
 /// The words of `connection`: "by Cora Seed, on 2 albums you have".
 #[must_use]
 pub fn words(connection: &Connection) -> String {
+    phrased(connection, &LIBRARY)
+}
+
+/// The words of `connection` in the lately list, naming what was played: "by Cora Seed, on
+/// 2 albums played lately".
+#[must_use]
+pub fn lately_words(connection: &Connection) -> String {
+    phrased(connection, &LATELY)
+}
+
+/// The words of `connection`, naming its seeds as `seeds` does.
+fn phrased(connection: &Connection, seeds: &Seeds) -> String {
     match connection {
         Connection::Artist { artist, albums } => {
             format!(
-                "by {}, on {} you have",
+                "by {}, on {} {}",
                 name(artist, "artist"),
-                count(*albums)
+                count(*albums),
+                seeds.albums
             )
         }
         Connection::Credit {
@@ -34,16 +72,17 @@ pub fn words(connection: &Connection) -> String {
             } else {
                 seed_roles[..seed_roles.len().min(SEED_ROLES)].join("/")
             };
-            format!("{who}, {roles} on {} you have", count(*albums))
+            format!("{who}, {roles} on {} {}", count(*albums), seeds.albums)
         }
         Connection::Label { label, via, albums } => {
             let via = via.as_ref().map_or_else(String::new, |via| {
                 format!(" (sublabel or parent of {})", name(via, "label"))
             });
             format!(
-                "on {}{via}, near {} you have from it",
+                "on {}{via}, near {} {} from it",
                 name(label, "label"),
-                count(*albums)
+                count(*albums),
+                seeds.albums
             )
         }
         Connection::Related {
@@ -51,7 +90,8 @@ pub fn words(connection: &Connection) -> String {
             relation,
             of,
         } => {
-            let (artist, of) = (name(artist, "artist"), name(of, "artist"));
+            let artist = name(artist, "artist");
+            let of = format!("{}{}", name(of, "artist"), seeds.of);
             match relation {
                 Relation::Alias => format!("{artist}, an alias of {of}"),
                 Relation::Member => format!("{artist}, a member of {of}"),
@@ -60,7 +100,7 @@ pub fn words(connection: &Connection) -> String {
         }
         Connection::Styles { styles } => {
             let styles: Vec<String> = styles.iter().map(|style| name(style, "style")).collect();
-            format!("styles you play: {}", styles.join(", "))
+            format!("{}: {}", seeds.styles, styles.join(", "))
         }
     }
 }
@@ -87,7 +127,7 @@ pub(crate) fn count(albums: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{lately_words, words};
     use crate::score::{Connection, Named};
     use crate::seed::Relation;
 
@@ -179,5 +219,36 @@ mod tests {
             albums: 1,
         };
         assert_eq!(words(&unnamed), "by artist 99, on 1 album you have");
+    }
+
+    #[test]
+    fn a_lately_reason_names_what_was_played() {
+        let artist = Connection::Artist {
+            artist: named(20, "Cora Seed"),
+            albums: 2,
+        };
+        assert_eq!(
+            lately_words(&artist),
+            "by Cora Seed, on 2 albums played lately"
+        );
+        let related = Connection::Related {
+            artist: named(21, "Cora Alias"),
+            relation: Relation::Alias,
+            of: named(20, "Cora Seed"),
+        };
+        assert_eq!(
+            lately_words(&related),
+            "Cora Alias, an alias of Cora Seed (played lately)"
+        );
+        let styles = Connection::Styles {
+            styles: vec![named(5, "Made-Up Common")],
+        };
+        assert_eq!(
+            lately_words(&styles),
+            "styles played lately: Made-Up Common"
+        );
+        // The library's words are as they were.
+        assert_eq!(words(&artist), "by Cora Seed, on 2 albums you have");
+        assert_eq!(words(&styles), "styles you play: Made-Up Common");
     }
 }
