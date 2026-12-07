@@ -30,7 +30,8 @@ with release ids, which are rarely the pressing a candidate's connections were f
 The score itself ports the prototype's rules and weights (`tmp/prototype/catalog.py` and
 `lists.py`), which phase 1's review judged, to the catalog. The prototype weighed library
 *artists* by their plays; the design weighs each seed *album* by its plays, loves and
-rating. The owner's library has about 4,000 tagged albums, none loved or rated yet. The
+rating (since [ADR 0043](0043-seeds-weighed-by-listens.md), by its listens: plays over its
+track count). The owner's library has about 4,000 tagged albums, none loved or rated yet. The
 lists of step 4e and the evaluation of step 4f score from a subset of the seeds (one album,
 one artist's, nine tenths of them), and the scores must be computed after each import in
 memory (ADR 0002) within the plan's budget: under 10 minutes and 16 GB on mbp2021 for a
@@ -82,8 +83,9 @@ catalog of 19.5M releases.
   count`; the curve and its values are [ADR 0043](0043-seeds-weighed-by-listens.md)'s. A
   loved track counts as ten plays, and a rating moves the weight from 0.6 times at 1 star
   to 1.4 times at 5, the prototype's step for its artists. The prototype weighed an artist
-  by `ln(1 + plays) + 0.25 × ln(1 + tracks)`; an album's track count says how long it is,
-  not how much it is liked, so it is no bonus. The owner's albums have no loves or ratings
+  by `ln(1 + plays) + 0.25 × ln(1 + tracks)`, and this record first weighed a seed by the
+  log of its plays too, until [ADR 0043](0043-seeds-weighed-by-listens.md); an album's track
+  count says how long it is, not how much it is liked, so it is no bonus. The owner's albums have no loves or ratings
   yet, so plays decide until the player sends them; the 10 and the 0.2 are first values
   for 4f's evaluation to judge.
 - **A score scales the weights of the seeds in it to a mean of 1,** so with equal weights
