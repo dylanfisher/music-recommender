@@ -51,7 +51,7 @@ route are with the route. Only these are other statuses, each with the same `ok:
 | 404 | `not_found` | No route at the path. Query strings aren't read: `/v1/ping?x` is a 404. Also a GET of a path below `/status/recommendations/` that isn't one of its sections' pages. |
 | 400 | `various_artists` | For `POST /v1/recommendations`'s `discography`: `artist_id` is 194, Various Artists, which has no discography. Refused before the catalog is read. |
 | 404 | `unknown_artist` | For `POST /v1/recommendations`'s `discography`: the catalog has no artist with `artist_id`. |
-| 405 | `method_not_allowed` | A method the path doesn't take: anything but POST, but for `GET /status`, `GET /status/backup`, `GET /status/recommendations` and its sections' pages. Comes with `Allow: POST`, `Allow: GET` for `/status` and the recommendations pages, or `Allow: GET, POST` for `/status/backup`. |
+| 405 | `method_not_allowed` | A method the path doesn't take: anything but POST, but for `GET /status`, `GET /status/backup`, `GET /status/recommendations` and its sections' pages. Comes with `Allow: POST`, `Allow: GET` for `/status` and the recommendations pages, or `Allow: GET, POST` for `/status/backup`. A method other than GET or POST on an unknown path below `/status/recommendations/` is this 405 with `Allow: POST`, though a GET there is the 404. |
 | 408 | `timeout` | The whole request didn't arrive within 10 s. |
 | 500 | `internal` | The service couldn't read or write its database, or failed answering the request. `message` says what failed. |
 | 503 | `busy` | 16 connections are already open, or, for `POST /v1/recommendations`, 4 requests are already computing or waiting for a seed list. Try again. |
@@ -102,7 +102,10 @@ form or reloads itself. A second row of tabs under the pages' tabs leads to the 
 each section's page and marks the one open.
 
 - **The overview** shows the first 5 albums of each section below, in this order, each card
-  with a "See all" link to its section's page.
+  with a "See all" link to its section's page when the section holds more than 5. Today's 5
+  are the day's 5 highest places; its page shows the whole draw. A section's page is titled
+  with its name, "Today · Recommendations · music-recommender"; the overview keeps
+  "Recommendations · music-recommender".
 - **Today** (`/status/recommendations/today`): up to 12 albums drawn for the UTC date from
   the list's first 300, the higher ranks more often, one an artist and two a label. It
   changes within the day only when the list is scored again with other ranks, when a drawn

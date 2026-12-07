@@ -5,7 +5,8 @@
   an overview and a page for each section, and a GET below it that isn't a section is a 404),
   [0041](0041-the-pages-look.md) (a second row of tabs, and the Discogs links open in a
   new tab), and [0021](0021-status-page-get-and-basic-sign-in.md) and
-  [0040](0040-status-page-forms.md) (three more GET paths)
+  [0040](0040-status-page-forms.md) (three more GET paths), and
+  [0031](0031-status-page-without-sign-in.md) (three more pages read without a sign-in)
 
 ## Context
 
@@ -21,18 +22,29 @@ The pages have no JavaScript and must work in macOS 12's Safari
 ## Decision
 
 - **An overview and a page for each section.** `GET /status/recommendations` shows each
-  section's first 5 albums (`HEAD`) in its card, with a "See all" button to the section's
-  page in the card's header. Each section's page shows the section whole, as the one page
-  did: `/status/recommendations/today` the day's up to 12, `/recommended` the list's first
-  100, `/missing` the first 25 missing albums. The cards keep their descriptions, rows and
-  Discogs links. The Recommended card's id is `recommended` (it was `list`), so a card's id
-  and its page's path are the same word.
+  section's first 5 albums (`HEAD`) in its card, under a line saying it shows the section's
+  first 5, and a "See all" button to the section's page in the card's header when the
+  section holds more than those 5; the overview reads a 6th album to know. Each section's
+  page shows the section whole, as the one page did, under the description the card had:
+  `/status/recommendations/today` the day's up to 12, `/recommended` the list's first 100,
+  `/missing` the first 25 missing albums. The rows and Discogs links are as before. The
+  Recommended card's id is `recommended` (it was `list`), so a card's id and its page's
+  path are the same word.
+- **Today's head is the day's highest places.** The draw lists the day's albums in the
+  list's order, not the order they were drawn in, so the overview's 5 are the 5 best-ranked
+  of the day's draw, and the Today page shows all of them. The 6th to 12th of the day appear
+  only on the Today page.
+- **Titles.** A section's page is titled with its name first, "Today · Recommendations ·
+  music-recommender", so two of them open in a browser can be told apart; the overview keeps
+  the tab's title, "Recommendations · music-recommender".
 - **A second row of tabs.** Under the pages' tabs, a row of links names Overview and each
   section, in that order, and marks the page open with `aria-current="page"`, as the tabs
   do. The Recommendations tab stays marked on all four pages. It is written by
   `page::sub_tabs`, so another tab with pages of its own can use it. Its look is shadcn's
   "line" tabs: muted names on a bottom border, the open one in the foreground color over a
-  2 px line, wrapping onto a second line on a narrow screen.
+  2 px line, wrapping onto a second line on a narrow screen. The two rows are named apart
+  for a screen reader: the pages' tabs "Pages", the sections' row "Recommendations
+  sections".
 - **The sections are listed once.** `recommendations_page::Section` is an enum whose arms
   give each section's path segment, title, description, count on its page and how its
   albums are read; `Section::ALL` gives their order. The sub-tabs, the route, the paths a GET
@@ -50,7 +62,11 @@ The pages have no JavaScript and must work in macOS 12's Safari
   other. A GET of any other path below `/status/recommendations/` (`/status/recommendations/`,
   `/x`, `/today/`, `/today?x`, `/Today`) is the JSON 404 `not_found` that an unknown route
   gets, before the bearer is asked for: the path is a page that isn't there, not a wrong
-  method. `/status/recommendations?x` stays the 405 any other GET is.
+  method. `/status/recommendations?x` stays the 405 any other GET is. Only a GET gets the
+  404: another method on an unknown path below the overview's (`PUT
+  /status/recommendations/x`) is the 405 with `Allow: POST`, as on any path that isn't a
+  page, and a POST there is a POST like any other. The 404 is for a link followed in a
+  browser, which only sends GETs; the other methods keep the rule every other path has.
 - **Links out open in a new tab.** Every link that leaves the service is a link to Discogs,
   written by `page::discogs_link`, on the recommendations pages and in the status page's
   scrape rows. It carries `target="_blank" rel="noopener"`, so following an album leaves the
