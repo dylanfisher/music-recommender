@@ -77,7 +77,7 @@ catalog of 19.5M releases.
 
 - **A seed is a profile album tagged with a release the catalog has.** Untagged albums only
   exclude (ADR 0025). Two albums tagged with one release are one seed, at the greater weight.
-- **A seed weighs `(0.1 + √listens) × (1 + 0.2 × (rating − 3))`**, the second factor
+- **A seed weighs `(0.25 + √listens) × (1 + 0.2 × (rating − 3))`**, the second factor
   only when it is rated (`features::seed`). Its listens are `(plays + 10 × loved) / track
   count`; the curve and its values are [ADR 0043](0043-seeds-weighed-by-listens.md)'s. A
   loved track counts as ten plays, and a rating moves the weight from 0.6 times at 1 star
@@ -571,5 +571,5 @@ arguments and prints).
   for a profile whose scores come out the same.
 - 2026-12-06: a seed's weight reads its listens, its plays and loves over its track count,
   in place of its plays; the track count joins the profile's inputs; and the weight grows
-  with the root of the listens above a floor of 0.1, in place of the log above 1
+  with the root of the listens above a floor of 0.25, in place of the log above 1
   ([ADR 0043](0043-seeds-weighed-by-listens.md)).

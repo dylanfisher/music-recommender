@@ -83,8 +83,10 @@ const WEAK_ROLES: [&str; 41] = [
 const LOVED_PLAYS: u64 = 10;
 
 /// What a seed never played weighs, before its rating: being in the library counts a
-/// little.
-const FLOOR: f64 = 0.1;
+/// little. Positive, so every seed counts and the seeds' mean weight, which a score
+/// scales by, is never 0. 0.25 and `EXPONENT` brought back the most played hidden albums
+/// of the values tried on the owner's library (ADR 0043).
+const FLOOR: f64 = 0.25;
 
 /// The power of a seed's listens its weight grows with: 0.5, the root, so 100 listens
 /// count 10 and 400 count 20.
@@ -475,8 +477,8 @@ mod tests {
 
     #[test]
     fn a_seed_weighs_the_floor_and_the_root_of_its_listens_by_its_rating() {
-        // An album never played weighs the floor.
-        assert!((weight(0, 0, 1, None) - FLOOR).abs() < 1e-12);
+        // An album never played weighs the floor, a quarter.
+        assert!((weight(0, 0, 1, None) - 0.25).abs() < 1e-12);
         // 100 listens are the floor and 10, 400 the floor and 20.
         assert!((weight(100, 0, 1, None) - (FLOOR + 10.0)).abs() < 1e-12);
         assert!((weight(800, 0, 2, None) - (FLOOR + 20.0)).abs() < 1e-12);
