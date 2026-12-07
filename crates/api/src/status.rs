@@ -148,7 +148,10 @@ fn community_sync(status: &Status) -> String {
             &format!("for {}", status.ago(since)),
         );
     }
-    items += &item("Requests in the last hour", &sync.requests.to_string());
+    items += &item(
+        "Discogs requests in the last hour",
+        &sync.requests.to_string(),
+    );
     match &p.last_error {
         Some((at, message)) => {
             html += &page::alert(&format!("Last error, {} ago", status.ago(*at)), message);

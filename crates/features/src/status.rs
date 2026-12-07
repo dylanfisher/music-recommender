@@ -258,7 +258,7 @@ pub struct SyncStatus {
     pub queue: QueueView,
     /// Whether a sync holds the sync lock.
     pub running: bool,
-    /// The requests sent in the last hour.
+    /// The requests sent to Discogs in the last hour: the sync's and the Download button's.
     pub requests: u64,
     /// The database file's tables are from another build, so it wasn't read: the counts
     /// are zero, and the sync will delete the file when it next opens it.
@@ -465,7 +465,7 @@ impl fmt::Display for Status {
                 writeln!(f, "  release {release_id}: {error}")?;
             }
         }
-        writeln!(f, "requests in the last hour: {}", sync.requests)?;
+        writeln!(f, "Discogs requests in the last hour: {}", sync.requests)?;
         match &p.last_error {
             Some((at, message)) => writeln!(f, "last error: {} ago: {message}", self.ago(*at))?,
             None => writeln!(f, "last error: none")?,

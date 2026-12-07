@@ -352,8 +352,8 @@ service, each added by the phase that builds that part, in shadcn/ui's look writ
 CSS ([ADR 0041](decisions/0041-the-pages-look.md)):
 
 - **Community sync:** library and candidate releases fetched, queued, failed, gone and due for
-  refresh; running, paused or yielding to the player; requests in the last hour; the last
-  error; the time left.
+  refresh; running, paused or yielding to the player; Discogs requests in the last hour, the
+  Download button's included; the last error; the time left.
 - **Dumps and import** (phase 3): the newest dump set on the NAS, a download in progress, each
   dump's records imported against its total, and when the catalog was last swapped in.
 - **Catalog connections** (phase 4): candidates and masters scored, when, and the latest

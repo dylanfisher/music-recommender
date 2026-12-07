@@ -156,7 +156,7 @@ fn shows_the_counts_the_status_reads() {
     for line in [
         "<span class=\"badge badge-secondary\">Not running</span>".to_string(),
         format!(
-            "<dt>Requests in the last hour</dt><dd>{}</dd>",
+            "<dt>Discogs requests in the last hour</dt><dd>{}</dd>",
             status.sync.requests
         ),
         "<dt>Time left</dt><dd>at least 3 s at 60 a minute</dd>".to_string(),

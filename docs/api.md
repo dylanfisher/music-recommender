@@ -371,7 +371,7 @@ Every field is always present; an absent value is `null`. Times are Unix seconds
 | `sync.yielding_since` | integer or `null` | When the running sync began waiting for another client of the Discogs API; `null` unless `running`. |
 | `sync.library`, `sync.candidates` | object | The counts for the library's releases, with the most-owned versions of their masters that a master's rating reads ([Community values](#community-values)), and for every other release (the discographies and lists asked for and the candidates' ratings); list requests, the popularity sweep's and the library masters' versions, are in neither, and show in `sync status` and the status page: `queued` (never fetched), `with_values` (including failed releases that had some), `failed` (given up on after 10 bad replies), `gone` (Discogs answered 404) and `due` (fetched or failed over 90 days ago). All integers. |
 | `sync.failures` | array | The most recent failed releases, newest first, each `{"release_id": integer, "error": string}`. Empty when none. |
-| `sync.requests_last_hour` | integer | Requests sent to Discogs in the last hour. |
+| `sync.requests_last_hour` | integer | Requests sent to Discogs in the last hour, the sync's and the recommendations pages' Download button's. |
 | `sync.last_error` | object or `null` | `{"at": integer, "message": string}`, the last error the sync recorded. |
 | `sync.seconds_left` | integer | The seconds the queued and due requests, list requests included, take at `requests_per_minute`: a lower bound, since backoffs and waits only add to it. 0 when nothing is left. |
 | `sync.requests_per_minute` | integer | The rate `seconds_left` is estimated at. |

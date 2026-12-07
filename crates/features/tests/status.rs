@@ -176,7 +176,7 @@ candidates: 1 queued, 1 with values, 0 failed, 1 gone, 1 due for refresh
 lists: 0 queued, 0 with values, 0 failed, 0 gone, 0 due for refresh
 failed releases, newest first:
   release 3: unexpected status 418
-requests in the last hour: 0
+Discogs requests in the last hour: 0
 last error: 1 min ago: release 3: unexpected status 418
 time left: at least 4 s at 60 a minute
 dumps: off, the config has no [dumps] table
