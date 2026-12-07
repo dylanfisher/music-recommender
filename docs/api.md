@@ -77,8 +77,9 @@ holds the same three facts as the `scores:`, `scores rebuilding:` and `history o
 lines of `sync status` (the last the days and albums in the history, ADR 0045), and
 a Backups section with the backup lines ([ADR 0039](decisions/0039-backups.md)), a link to
 the settings page and a "Back up now" button. `GET /status`, `GET /status/backup`,
-`GET /status/recommendations` and its sections' pages, `/status/recommendations/today`,
-`/status/recommendations/recommended` and `/status/recommendations/missing`, are the only
+`GET /status/recommendations` and its sections' pages, `/status/recommendations/lately`,
+`/status/recommendations/today`, `/status/recommendations/recommended` and
+`/status/recommendations/missing`, are the only
 GETs: the paths are matched whole, so `/status?x`, `/status/backup/`,
 `/status/recommendations?x` and any other GET are the 405 above, but for a GET below
 `/status/recommendations/` that isn't a section's page (`/status/recommendations/`,
@@ -95,10 +96,11 @@ and a POST to a recommendations page are POSTs like any other.
 **`GET /status/recommendations`** is the owner's recommendations overview
 ([ADR 0044](decisions/0044-the-recommendations-page.md),
 [ADR 0046](decisions/0046-the-recommendations-sub-pages.md)), a tab beside the status page,
-and each section has a page of its own below it. All four take the status page's sign-in,
+and each section has a page of its own below it. All five take the status page's sign-in,
 replies and refusals: no sign-in, HTML with `Cache-Control: no-store`, no body, any other
 method a 405 with `Allow: GET`. They read the whole library's stored list as
-[`POST /v1/recommendations`](#post-v1recommendations) does and change nothing; none has a
+[`POST /v1/recommendations`](#post-v1recommendations) does, and the lately list kept beside it
+([ADR 0045](decisions/0045-what-was-played-lately.md)), and change nothing; none has a
 form or reloads itself. A second row of tabs under the pages' tabs leads to the overview and
 each section's page and marks the one open.
 
@@ -107,6 +109,11 @@ each section's page and marks the one open.
   are the day's 5 highest places; its page shows the whole draw. A section's page is titled
   with its name, "Today · Recommendations · music-recommender"; the overview keeps
   "Recommendations · music-recommender".
+- **Lately** (`/status/recommendations/lately`), listed first: the first 25 albums of the
+  lately list, scored from the albums played in the last 30 days, each reason naming what
+  was played ("by Cora Seed, on 2 albums played lately"). When nothing was played in those
+  days, or no lately list has been scored yet, its card holds one line that says so, on the
+  overview and on its page.
 - **Today** (`/status/recommendations/today`): up to 12 albums drawn for the UTC date from
   the list's first 300, the higher ranks more often, one an artist and two a label. It
   changes within the day only when the list is scored again with other ranks, when a drawn
@@ -119,7 +126,7 @@ each section's page and marks the one open.
   Discogs, on these pages and the status page, opens in a new tab; the pages' own links
   stay in the tab.
 - **No list:** no catalog, no profile, no list and a list out of date are each a card
-  with the route's refusal in words, with a 200, on each of the four pages; a list that
+  with the route's refusal in words, with a 200, on each of the five pages; a list that
   can't be read is a 500.
 
 The backup settings page and the two forms ([ADR 0040](decisions/0040-status-page-forms.md))

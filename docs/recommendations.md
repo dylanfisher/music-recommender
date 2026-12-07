@@ -373,7 +373,9 @@ status route returns, so the three never disagree.
 
 A third tab, **Recommendations** (`/status/recommendations`, phase 16), shows the library's
 list with no choice to make. It is an overview of each section's first 5 albums, and a second
-row of tabs leads to each section's page (phase 18): **Today**
+row of tabs leads to each section's page (phase 18): **Lately**
+(`/status/recommendations/lately`, phase 17), the lately list's first 25 albums, each reason
+naming what was played, or one line when nothing was played in the last 30 days; **Today**
 (`/status/recommendations/today`), up to 12 albums drawn for the day from the list's first
 300, favoring the higher places, one an artist and two a label; **Recommended**
 (`/recommended`), the list's first 100 albums; and **Missing** (`/missing`), the first 25

@@ -6,7 +6,8 @@
   service reads `key` to tell an album from one profile to the next, and the lately list uses
   Rediscover's 30 days), [0039](0039-backups.md) (the backup takes `history.sqlite`) and
   [0028](0028-recommendations-route.md) (the lately list is kept on disk as the seed lists
-  are, beside them).
+  are, beside them) and [0046](0046-the-recommendations-sub-pages.md) (a Lately section,
+  first).
 
 ## Context
 
@@ -156,3 +157,21 @@ The status page's Scores card, and `sync status`, show the history's days and al
   the history, but the plays after the reset are counted only from the next profile.
 - A change to the key scheme in the player makes every album look new for one profile: that
   profile records nothing, and `last_played` carries the list.
+
+## Amendments
+
+- 2026-12-06: **On the page.** A Lately section, first in ADR 0046's `Section::ALL`:
+  `/status/recommendations/lately` shows the lately list's first 25 albums, the overview its
+  first 5 with "See all" when there are more, through `List::lately`, which opens
+  `lately.sqlite` with the catalog and the kept profile and counts the albums played in the
+  30 days to when it was scored. Its reasons name what was played, the library's words with
+  "played lately" in place of "you have" (`reason::lately_words`): "by Cora Seed, on 2 albums
+  played lately", "styles played lately: …", "X, an alias of Y (played lately)". When no album
+  was played in those 30 days its card holds one line, "Nothing was played in the last 30
+  days."; when no lately list is kept yet, one line saying it is scored after the next
+  profile. Albums played but none a seed show the card's "No albums." The library list's
+  states (no catalog, no profile, out of date, being scored) are the page's whole, as on the
+  other sections. The page reads the list kept on disk as it is: one scored on an earlier day
+  is shown until the next rebuild. Measured with ADR 0046's budget, 200 of the 4,000 seeds
+  played lately: the Lately page 9 ms (slowest 10 ms), 23,838 bytes, and the overview 42 ms,
+  18,984 bytes, against 200 ms and 300 KB.

@@ -6,7 +6,8 @@
   [0041](0041-the-pages-look.md) (a second row of tabs, and the Discogs links open in a
   new tab), and [0021](0021-status-page-get-and-basic-sign-in.md) and
   [0040](0040-status-page-forms.md) (three more GET paths), and
-  [0031](0031-status-page-without-sign-in.md) (three more pages read without a sign-in)
+  [0031](0031-status-page-without-sign-in.md) (three more pages read without a sign-in);
+  amended by [0045](0045-what-was-played-lately.md) (a fourth section, Lately, listed first)
 
 ## Context
 
@@ -117,3 +118,11 @@ The pages have no JavaScript and must work in macOS 12's Safari
   few albums by the seeds' artists, whether it stops at 5 or 25.
 - Phase 17's lately section lands as one more variant, listed first in `Section::ALL`, and
   shows on the overview and the sub-tabs with no other change.
+
+## Amendments
+
+- 2026-12-06: a fourth section, **Lately** (`/status/recommendations/lately`), is first in
+  `Section::ALL`: the lately list's first 25 albums on its page and 5 on the overview
+  ([ADR 0045](0045-what-was-played-lately.md)). The budget with it, measured as above with 200
+  of the 4,000 seeds played lately: the overview 42 ms and 47 ms, 18,984 bytes; Lately 9 ms
+  and 10 ms, 23,838 bytes; Today 14 ms, Recommended 8 ms and Missing 30 ms as before.
