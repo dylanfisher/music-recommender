@@ -53,8 +53,10 @@ fn sections(config: &Config, clock: &dyn Clock) -> Result<String, String> {
         .map_err(|error| error.to_string())?
         .items;
     let shown: Vec<&Listed> = pool.iter().take(SHOWN).collect();
-    let date = today::date(clock.now());
-    let drawn = today::draw(&pool, clock.now());
+    // One reading of the clock, so the date shown is the draw's across midnight.
+    let now = clock.now();
+    let date = today::date(now);
+    let drawn = today::draw(&pool, now);
     let lacking = list
         .albums(&Filter::default(), true, Sort::Score, 0, MISSING)
         .map_err(|error| error.to_string())?
