@@ -991,6 +991,32 @@ phase 17; 17.3 lands on top of it.
 - [ ] **Budgets:** each page under 200 ms on the generated 1M releases, under 300 KB.
 - [ ] **Checkpoint (owner):** open the overview and each sub-page from each Mac.
 
+### 19. A download from the page
+
+The owner (2026-12-06): a download button on the recommendations, queuing the album in the
+player's downloads "without repeating ourselves"; of the ways offered, "add the fetch on
+click". The service owns the jobs and the player lists them (`/v1/downloads/list`), so a job
+made here appears in the player with no change to it and no change to a `/v1` shape. A job
+needs the release's tracklist, which the service's catalog doesn't hold (it keeps a count), so
+the service asks the Discogs API for the one release when the button is pressed. Decisions go
+in ADR 0047. Built after phases 17 and 18.
+
+- [ ] **19.1 The tracklist.** One release fetched from the Discogs API through the existing
+      client and its pacing, and turned into the one or two tracklists `create` takes: the
+      player's `ReleaseTracklist.flattenings` rules (`docs/downloads.md`, and the player's
+      source in `~/projects/music-player`, read only), index tracks and missing positions
+      included. A master's album uses its main release. Tests against the local stub.
+- [ ] **19.2 The button.** A Download button on each album of the recommendations pages: a
+      form POST guarded as the backup page's are ([ADR 0040](decisions/0040-the-backup-page.md)),
+      answered with a 303. It queues the job through the code `/v1/downloads/create` uses,
+      with `source: "recommendation"` and the `flac` policy. An album with a job that isn't
+      terminal shows the job's state in place of the button; a failed fetch or a refused
+      create shows its reason. No button while downloads are off.
+- [ ] **19.3 Docs.** ADR 0047, api.md's Status page section, recommendations.md, downloads.md.
+- [ ] **Budgets:** the pages stay under 200 ms and 300 KB with the buttons; a press answers
+      in the API's pace for one request.
+- [ ] **Checkpoint (owner):** press Download on an album and see the job in the player.
+
 ## Waiting on the owner
 
 - **Phase 16 checkpoint:** open `/status/recommendations` from each Mac, macOS 12's Safari
