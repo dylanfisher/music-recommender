@@ -196,25 +196,34 @@ fn cards(view: View, config: &Config, clock: &dyn Clock) -> Result<String, Strin
     // One reading of the clock, so the date shown is the draw's across midnight.
     let now = clock.now();
     let date = today::date(now);
-    let sections: Vec<(Section, Vec<Listed>)> = match view {
+    // Each section with the albums shown and whether it holds more than those.
+    let sections: Vec<(Section, Vec<Listed>, bool)> = match view {
         View::Overview => Section::ALL
             .iter()
-            .map(|&section| Ok((section, section.albums(&list, now, HEAD)?)))
+            .map(|&section| {
+                // One more than the head says whether the section has more to see.
+                let mut albums = section.albums(&list, now, HEAD + 1)?;
+                let more = albums.len() > HEAD;
+                albums.truncate(HEAD);
+                Ok((section, albums, more))
+            })
             .collect::<Result<_, String>>()?,
-        View::Section(section) => vec![(section, section.albums(&list, now, section.shown())?)],
+        View::Section(section) => {
+            vec![(section, section.albums(&list, now, section.shown())?, false)]
+        }
     };
     let stored = community::stored_by_id(
         &config.data_dir,
         sections
             .iter()
-            .flat_map(|(_, albums)| albums)
+            .flat_map(|(_, albums, _)| albums)
             .filter_map(|album| album.representative),
     )
     .map_err(|error| error.to_string())?;
     Ok(sections
         .iter()
-        .map(|(section, shown)| {
-            let see_all = if view == View::Overview {
+        .map(|(section, shown, more)| {
+            let see_all = if *more {
                 format!(
                     "<a class=\"button button-outline button-sm\" href=\"{}\">See all</a>",
                     section.path()

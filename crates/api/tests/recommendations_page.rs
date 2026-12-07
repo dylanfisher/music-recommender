@@ -484,10 +484,13 @@ fn the_overview_shows_each_section_s_first_albums_and_a_link_to_its_page() {
         let head = &all[..all.len().min(HEAD)];
         assert_ne!(head.len(), 0, "{id}");
         assert_eq!(links(card), head, "{card}");
-        // The link to the whole section, in the same tab.
+        // The link to the whole section, in the same tab, only when it holds more than the
+        // head: the fixture's list does, its day's draw and its missing albums don't.
         let see_all = format!("<a class=\"button button-outline button-sm\" href=\"{path}\">");
-        assert!(card.contains(&see_all), "{see_all}\n{card}");
+        assert_eq!(card.contains(&see_all), all.len() > HEAD, "{id}\n{card}");
     }
+    assert!(listed(addr, false, 100).len() > HEAD);
+    assert!(drawn(&config, &clock).len() <= HEAD);
 }
 
 #[test]
