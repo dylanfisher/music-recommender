@@ -73,9 +73,8 @@ impl Presses {
     }
 
     /// Leaves `text`, cut to `NOTE_CHARS`, on `album`'s row at `now`, in place of an older
-    /// note, dropping the
-    /// oldest past `MAX_NOTES`. A note past `NOTE_KEPT` isn't shown; the cap alone bounds
-    /// what is kept.
+    /// note. Past `MAX_NOTES`, the note left longest ago is evicted, shown or not; a note past
+    /// `NOTE_KEPT` stays held until then but isn't shown, so the cap alone bounds memory.
     fn note(&self, album: Album, now: SystemTime, text: String) {
         let text = if text.chars().count() > NOTE_CHARS {
             text.chars().take(NOTE_CHARS - 1).chain(['…']).collect()
