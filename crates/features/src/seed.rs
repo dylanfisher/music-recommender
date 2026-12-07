@@ -175,22 +175,39 @@ pub struct Seeds {
 }
 
 impl Seeds {
-    /// The seeds of `profile`'s albums tagged with a release `catalog` has, and what they
-    /// share. Two albums tagged with one release are one seed, at the greater weight.
+    /// The seeds of `profile`'s albums tagged with a release `catalog` has, each weighed by
+    /// its album's listens and rating, and what they share. Two albums tagged with one release
+    /// are one seed, at the greater weight.
     ///
     /// # Errors
     ///
     /// When a catalog read fails.
     pub fn read(profile: &Profile, catalog: &Catalog) -> Result<Self, CatalogError> {
-        // Each tagged release once, in the order of its first album, at the greatest weight of
-        // its albums. `places` holds only indexes of `order`, pushed beside them here.
+        Self::read_weighed(
+            profile.albums.iter().filter_map(|album| {
+                let weight = weight(album.plays, album.loved, album.track_count, album.rating);
+                album.discogs_release_id.map(|id| (id, weight))
+            }),
+            catalog,
+        )
+    }
+
+    /// The seeds of `weighed`, each a release and its weight, those `catalog` has, and what
+    /// they share; a release given twice is one seed, at the greater weight. In the order
+    /// each release is first given.
+    ///
+    /// # Errors
+    ///
+    /// When a catalog read fails.
+    pub(crate) fn read_weighed(
+        weighed: impl IntoIterator<Item = (u64, f64)>,
+        catalog: &Catalog,
+    ) -> Result<Self, CatalogError> {
+        // Each release once, in the order it is first given, at its greatest weight. `places`
+        // holds only indexes of `order`, pushed beside them here.
         let mut places: HashMap<u64, usize> = HashMap::new();
         let mut order: Vec<(u64, f64)> = Vec::new();
-        for album in &profile.albums {
-            let Some(release_id) = album.discogs_release_id else {
-                continue;
-            };
-            let weight = weight(album.plays, album.loved, album.track_count, album.rating);
+        for (release_id, weight) in weighed {
             if let Some(&place) = places.get(&release_id) {
                 order[place].1 = order[place].1.max(weight);
             } else {
@@ -426,12 +443,18 @@ pub(crate) fn listens(plays: u64, loved: u32, track_count: u32) -> f64 {
     plays / f64::from(track_count.max(1))
 }
 
-/// A seed's weight from its album's listens and rating from 1 to 5: `FLOOR` for an album
+/// A seed's weight from its album's plays, loves and track count, by [`weighed`].
+fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
+    weighed(listens(plays, loved, track_count), rating)
+}
+
+/// A seed's weight from its album's `listens` and rating from 1 to 5: `FLOOR` for an album
 /// in the library, plus the root of its listens, so 100 listens count 10 and 400 count 20:
 /// the weight follows what is played and an album never played counts a little (ADR 0043);
-/// then raised or lowered by `RATING_STEP` a star from 3.
-fn weight(plays: u64, loved: u32, track_count: u32, rating: Option<u8>) -> f64 {
-    let weight = FLOOR + listens(plays, loved, track_count).sqrt();
+/// then raised or lowered by `RATING_STEP` a star from 3. The lately list weighs its seeds
+/// by their listens in the last days the same way (ADR 0045).
+pub(crate) fn weighed(listens: f64, rating: Option<u8>) -> f64 {
+    let weight = FLOOR + listens.sqrt();
     match rating {
         Some(rating) => weight * (1.0 + RATING_STEP * (f64::from(rating) - 3.0)),
         None => weight,
