@@ -52,21 +52,30 @@ breaks it.
 - **The day's draw** (`features::today`). The day is the UTC day of the service's clock,
   counted from the Unix epoch. Each album of the pool gets a number from 0 to 1 from the day
   and its kind and id, through SplitMix64's finalizer as the evaluation's split takes one
-  (`evaluate::place`, `rediscover::fraction`), and the pool is ordered by `ln u × √p` for the
-  album at place `p` from 1: a draw weighted by `1/√p` without replacement (Efraimidis and
-  Spirakis), as Rediscover draws. The first 12 in that order that keep one album an artist
-  (an album of two artists takes both) and two a label are the day's, shown in the list's
-  order. The first place is about 17 times as likely as the 300th to come first; over a year
-  of days on a pool of 300 albums by different artists and labels, 1,602 of the 4,380 drawn
-  came from the first 50 places and 399 from the last 50. With fewer albums than the caps
-  let through, the day shows what there is.
+  (`evaluate::place`, `rediscover::fraction`), and the pool is ordered by `ln u × √r` for the
+  album of rank `r` in the stored list: a draw weighted by `1/√r` without replacement
+  (Efraimidis and Spirakis), as Rediscover draws. The first 12 in that order that keep one
+  album an artist (an album of two artists takes both) and two a label are the day's, shown
+  in the list's order. The first place is about 17 times as likely as the 300th to come
+  first; over a year of days on a pool of 300 albums by different artists and labels, 1,602
+  of the 4,380 drawn came from the first 50 places and 399 from the last 50. With fewer
+  albums than the caps let through, the day shows what there is.
+- **What moves the draw within a day.** Each album's key depends only on the day, the album
+  and its stored rank, so hiding an album the day didn't draw (a mark made in the player)
+  leaves the rest as they were; the weight is by rank, not by place in the pool, for that.
+  The draw does change mid-day when a rescore changes the ranks or the albums, when a drawn
+  album is marked (the next album in the day's order that the caps let through takes its
+  place), and when a mark above the 300th brings the next album into the pool, which can
+  outdraw one of the day's.
 
 ## Alternatives considered
 
 - **Weigh the draw by score**, as Rediscover does — rejected: the scores are scaled to the
   list's best and their spread depends on the library, so how strongly the draw favors the
-  top would change with every rebuild and differ between libraries. The place is the same
+  top would change with every rebuild and differ between libraries. The rank is the same
   on any list.
+- **Weigh by the place in the pool** — tried first and replaced: a mark above an album moves
+  it up a place, which changes its weight and every album's below it, and so the day's draw.
 - **Weigh by `1/p`** — rejected: about half the first pick's weight falls on the first 12,
   so the same albums would come back most days. **No weight** — rejected: the 300th would
   come as often as the first, and the plan asks for the higher places to come more often.

@@ -38,22 +38,23 @@ pub fn date(time: SystemTime) -> String {
 /// The day's albums of `pool`, the list's first albums as it shows them, best first, drawn
 /// for the UTC day of `time`: in an order weighted by place and set by a hash of the day
 /// and each album, the first `DRAWN` that keep one album an artist and `LABEL_CAP` a label,
-/// in the pool's order. The album at place `p`, from 1, weighs `1 / √p`, so the first is
-/// about 17 times as likely to be drawn first as the 300th. Fewer than `DRAWN` when the
-/// caps leave fewer.
+/// in the pool's order. The album of rank `r` in the stored list weighs `1 / √r`, so the
+/// first is about 17 times as likely to be drawn first as the 300th. The rank, not the place
+/// in the pool, so an album hidden above another (a mark) doesn't change the other's chance.
+/// Fewer than `DRAWN` when the caps leave fewer.
 #[must_use]
 pub fn draw(pool: &[Listed], time: SystemTime) -> Vec<&Listed> {
     let day = unix_seconds(time).div_euclid(DAY).cast_unsigned();
     // Weighted sampling without replacement (Efraimidis and Spirakis), as Rediscover draws:
     // each album's key is `u^(1 / weight)` for its own `u` from 0 to 1, compared by its log,
-    // `ln u × √p`, which doesn't underflow.
+    // `ln u × √r`, which doesn't underflow.
     let mut keyed: Vec<(f64, usize)> = pool
         .iter()
         .enumerate()
         .map(|(at, album)| {
             let u = fraction(place(day, album.scored.candidate));
-            #[expect(clippy::cast_precision_loss, reason = "a place in a pool of hundreds")]
-            let weight = ((at + 1) as f64).sqrt().recip();
+            #[expect(clippy::cast_precision_loss, reason = "a rank in a list of millions")]
+            let weight = (album.rank as f64).sqrt().recip();
             (u.ln() / weight, at)
         })
         .collect();
@@ -181,6 +182,27 @@ mod tests {
         let pool = vec![duo, album(2, 1, None), album(3, 2, None), album(4, 3, None)];
         let drawn = ranks(&draw(&pool, at(DECEMBER_6)));
         assert!(drawn == [1, 4] || drawn == [2, 3, 4], "{drawn:?}");
+    }
+
+    #[test]
+    fn hiding_an_album_above_leaves_the_rest_of_the_day_s_draw() {
+        let pool = distinct(300);
+        for day in 0..28 {
+            let time = at(DECEMBER_6 + day * DAY);
+            let drawn = ranks(&draw(&pool, time));
+            // A mark in the player takes an album the day didn't draw out of the pool.
+            let hidden = (1..=300).find(|rank| !drawn.contains(rank)).unwrap();
+            let rest: Vec<Listed> = pool
+                .iter()
+                .filter(|album| album.rank != hidden)
+                .cloned()
+                .collect();
+            assert_eq!(
+                ranks(&draw(&rest, time)),
+                drawn,
+                "day {day}, {hidden} hidden"
+            );
+        }
     }
 
     #[test]

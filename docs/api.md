@@ -94,8 +94,10 @@ any other method a 405 with `Allow: GET`. It reads the whole library's stored li
 [`POST /v1/recommendations`](#post-v1recommendations) does and changes nothing; it has no
 form and doesn't reload itself.
 
-- **Today:** up to 12 albums drawn for the UTC date from the list's first 300, the higher places
-  more often, one an artist and two a label; the same all day.
+- **Today:** up to 12 albums drawn for the UTC date from the list's first 300, the higher ranks
+  more often, one an artist and two a label. It changes within the day only when the list
+  is scored again with other ranks, when a drawn album is marked, or when a mark among the
+  first 300 brings the 301st album into the pool.
 - **Recommended:** the list's first 100 albums. **Missing:** the first 25 of its `missing`
   filter.
 - **A row:** the album's rank in the stored list, its title linked to
