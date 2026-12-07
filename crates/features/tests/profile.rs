@@ -437,25 +437,23 @@ fn a_kept_profile_that_doesnt_parse_is_measured_from_as_none() {
 }
 
 #[test]
-fn a_keep_that_can_t_take_the_history_s_lock_keeps_nothing() {
-    let (_, config) = setup("history-locked");
+fn a_keep_whose_history_can_t_be_opened_keeps_nothing() {
+    let (_, config) = setup("history-damaged");
     let data_dir = &config.data_dir;
     let first = Profile {
         albums: vec![counted("a", 1, 0)],
     };
     profile::keep(&first, data_dir, noon(20_000)).unwrap();
-    // Another keep holds the lock past the busy timeout.
-    let mut other = History::open(data_dir).unwrap();
-    let held = other.recording().unwrap();
+    // A file that is no database fails at once, where a lock held by another keep fails
+    // after SQLite's busy timeout; both are the history failing to open or lock.
+    fs::write(data_dir.join("history.sqlite"), "not a database").unwrap();
     let second = Profile {
         albums: vec![counted("a", 2, 0)],
     };
     let error = profile::keep(&second, data_dir, noon(20_000)).unwrap_err();
     assert!(matches!(error, ProfileError::Database(_)), "{error}");
     assert!(!error.is_kept());
-    drop(held);
     assert_eq!(profile::kept(data_dir).unwrap(), Some(first));
-    assert_eq!(history(data_dir), []);
 }
 
 /// What keeping a profile costs (ADR 0045's budget: no more than 50 ms over the keep before
